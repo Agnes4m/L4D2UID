@@ -1,12 +1,11 @@
 from typing import Optional
 
-from gsuid_core.logger import logger
 from gsuid_core.utils.database.base_models import Bind, User, with_session
 from gsuid_core.utils.database.startup import exec_list
 from gsuid_core.webconsole.mount_app import GsAdminModel, PageSchema, site
 from sqlmodel import Field
 
-from ..steam_convert import to_steam64
+from ..steam_convert import normalize_steam32, to_steam64
 
 exec_list.extend(
     [
@@ -34,15 +33,13 @@ class L4D2Bind(Bind, table=True):
         steam32: str,
     ) -> int:
         """更改steam32的参数值，自动补齐steam64到uid字段"""
-        try:
-            data = await cls.insert_data(user_id, bot_id, steam32=steam32)
-        except Exception as e:
-            logger.error(e)
-            data = await cls.update_data(user_id, bot_id, steam32=steam32)
+        steam32 = normalize_steam32(steam32) if steam32 else ""
+        if steam32 and not to_steam64(steam32):
+            return -1
+        await cls.insert_data(user_id, bot_id, steam32=steam32)
         if steam32:
-            steam64 = to_steam64(steam32)
-            await cls.update_data(user_id, bot_id, uid=steam64)
-        return data
+            await cls.update_data(user_id, bot_id, uid=to_steam64(steam32))
+        return 0
 
     @classmethod
     @with_session
@@ -53,8 +50,9 @@ class L4D2Bind(Bind, table=True):
     ):
         """获取steam32的参数值"""
         data = await cls.select_data(user_id)
-
-        return data.steam32 if data else None
+        if not data or not data.steam32:
+            return None
+        return normalize_steam32(data.steam32)
 
     @classmethod
     @with_session
@@ -66,12 +64,8 @@ class L4D2Bind(Bind, table=True):
         name: str,
     ) -> int:
         """更改昵称的参数值"""
-        try:
-            data = await cls.insert_data(user_id, bot_id, name=name)
-        except Exception as e:
-            logger.error(e)
-            data = await cls.update_data(user_id, bot_id, name=name)
-        return data
+        await cls.insert_data(user_id, bot_id, name=name)
+        return 0
 
     @classmethod
     @with_session
@@ -95,9 +89,8 @@ class L4D2Bind(Bind, table=True):
         searchtype: str,
     ) -> int:
         """更改searchtype的参数值"""
-
-        data = await cls.update_data(user_id, bot_id, searchtype=searchtype)
-        return data
+        await cls.insert_data(user_id, bot_id, searchtype=searchtype)
+        return 0
 
     @classmethod
     @with_session

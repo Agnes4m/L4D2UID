@@ -103,8 +103,6 @@ async def get_api58_player_img(steam_id: str) -> Union[str, bytes]:
     rounds = v7.get("round", 0) or 0
     wins = v7.get("win", 0) or 0
     damage = v7.get("damage", 0) or 0
-    kill_friend = v7.get("kill_friend", 0) or 0
-    down_friend = v7.get("down_friend", 0) or 0
 
     si_total = sum(
         v7.get(k, 0) or 0

@@ -130,18 +130,19 @@ async def draw_anne_player_img(
         return get_error(1001)
 
     img = _prepare_background_image(900, 1600)
-    draw = ImageDraw.Draw(img)
+    # 必须传 "RGBA"，否则带 alpha 的 fill 会被直接覆盖像素而不是混合
+    draw = ImageDraw.Draw(img, "RGBA")
 
     for i in range(3):
-        alpha = int(80 * (1 - i / 3))
+        alpha = int(200 * (1 - i / 3))
         y = i * 40
-        draw.rectangle([(0, y), (900, y + 40)], fill=(56, 189, 248, alpha))
+        draw.rectangle([(0, y), (900, y + 40)], fill=(10, 14, 23, alpha))
 
     draw.text(
         (40, 22),
         "Anne 电信服 · 玩家数据统计",
         font=l4_font_30,
-        fill=Colors.TEXT_DARK + (240,),
+        fill=(255, 255, 255, 235),
     )
 
     card_x, card_y = 40, 100
@@ -179,18 +180,21 @@ async def draw_anne_player_img(
 
     badge_y = card_y + 100
     badge_text = f"积分 {score}"
+    badge_box = draw.textbbox((0, 0), badge_text, font=l4_font_22)
+    badge_w = badge_box[2] - badge_box[0] + 24
     draw.rounded_rectangle(
-        [170, badge_y, 350, badge_y + 36],
+        [170, badge_y, 170 + badge_w, badge_y + 36],
         radius=18,
-        fill=Colors.ACCENT_CYAN + (30,),
+        fill=(23, 42, 58, 255),
         outline=Colors.ACCENT_CYAN + (100,),
         width=1,
     )
     draw.text(
-        (180, badge_y + 6),
+        (170 + 12, badge_y + 18),
         badge_text,
         font=l4_font_22,
         fill=(255, 255, 255, 240),
+        anchor="lm",
     )
 
     meta_y = badge_y + 50
@@ -236,7 +240,7 @@ async def draw_anne_player_img(
     draw.rounded_rectangle(
         [cx, season_box_y, cx + lw + 40, season_box_y + lh + 20],
         radius=10,
-        fill=Colors.ACCENT_CYAN + (30,),
+        fill=(23, 42, 58, 255),
         outline=Colors.ACCENT_CYAN + (180,),
         width=1,
     )
@@ -270,7 +274,7 @@ async def draw_anne_player_img(
         draw.rounded_rectangle(
             [hcx, hist_box_y, hcx + hw + 40, hist_box_y + hh + 20],
             radius=10,
-            fill=Colors.ACCENT_CYAN + (30,),
+            fill=(23, 42, 58, 255),
             outline=Colors.ACCENT_CYAN + (180,),
             width=1,
         )

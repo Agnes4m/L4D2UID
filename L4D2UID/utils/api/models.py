@@ -1,4 +1,4 @@
-from typing import TypedDict
+from typing import List, TypedDict
 
 
 class UserSearch(TypedDict):
@@ -253,3 +253,47 @@ class Player58Response(TypedDict):
     v5: Profile58
     v7: Stats58
     v2: dict
+
+
+class AnneRankRow(TypedDict):
+    rank: str
+    name: str
+    score: str
+    play_time: str
+    steamid: str
+
+
+class AnneRanking(TypedDict):
+    board: str
+    page: int
+    max_page: int
+    rows: List[AnneRankRow]
+
+
+class AnneMvpScore(TypedDict):
+    rank: str
+    name: str
+    score: str
+    steamid: str
+
+
+class AnneMvp(TypedDict):
+    date: str
+    records: List[str]
+    scores: List[AnneMvpScore]
+    clears: List[str]
+
+
+class AnneBanRow(TypedDict):
+    status: str
+    player: str
+    identity: str
+    reason: str
+    duration: str
+    created: str
+
+
+class AnneBans(TypedDict):
+    page: int
+    max_page: int
+    rows: List[AnneBanRow]

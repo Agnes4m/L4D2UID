@@ -1,15 +1,31 @@
 import json as js
+import re
 from asyncio import sleep
 from copy import deepcopy
 from typing import Any, Dict, List, Literal, Optional, Union, cast
+from urllib.parse import unquote
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 from gsuid_core.logger import logger
 from httpx import AsyncClient, ConnectError
 
-from .api import ANNEAWARDSAPI, ANNEPLAYERAPI, ANNESEARCHAPI, ANNESTATISTICSAPI, ANNESTATUSAPI, API58PLAYER
+from .api import (
+    ANNEAWARDSAPI,
+    ANNEBANAPI,
+    ANNEMVPAPI,
+    ANNEPLAYERAPI,
+    ANNERANKINGAPI,
+    ANNESEARCHAPI,
+    ANNESTATISTICSAPI,
+    ANNESTATUSAPI,
+    API58PLAYER,
+)
 from .models import (
     AnneAward,
+    AnneBanRow,
+    AnneBans,
+    AnneMvp,
+    AnneMvpScore,
     AnneOnlinePlayer,
     AnnePlayer2,
     AnnePlayerDetail,
@@ -18,6 +34,8 @@ from .models import (
     AnnePlayerInfAvg,
     AnnePlayerInfo,
     AnnePlayerSur,
+    AnneRanking,
+    AnneRankRow,
     AnneStatistics,
     AnneStatus,
     Player58Response,
@@ -34,21 +52,20 @@ class L4D2Api:
         "Electron/8.5.5"
         "Safari/537.36",
     }
-    _COOKIE = "ANNEWEB_STEAM=c154aac293df935767611f2b72eae854"
 
     async def _l4_request(
         self,
         url: str,
         method: Literal["GET", "POST"] = "GET",
-        header: Dict[str, str] = _HEADER,
+        header: Optional[Dict[str, str]] = None,
         params: Optional[Dict[str, Any]] = None,
         json: Optional[Dict[str, Any]] = None,
         data: Optional[Dict[str, Any]] = None,
         out_type: Optional[str] = "json",
-        need_tk: bool = True,
     ) -> Union[Dict, bytes, int]:
-        header = deepcopy(self._HEADER)
-        header["Cookie"] = self._COOKIE
+        request_header = deepcopy(self._HEADER)
+        if header:
+            request_header.update(header)
 
         if json:
             method = "POST"
@@ -58,7 +75,7 @@ class L4D2Api:
                     resp = await client.request(
                         method,
                         url=url,
-                        headers=header,
+                        headers=request_header,
                         params=params,
                         json=json,
                         data=data,
@@ -242,8 +259,6 @@ class L4D2Api:
                     value_text = value_el.get_text(strip=True) if value_el else ""
 
                     # Extract rank numbers from "第 X 名 / 共 Y 名"
-                    import re
-
                     m = re.search(r"第\s*([\d,]+)\s*名\s*/\s*共\s*([\d,]+)\s*名", value_text)
                     rank_num = m.group(1).replace(",", "") if m else ""
                     rank_total = m.group(2).replace(",", "") if m else ""
@@ -471,8 +486,8 @@ class L4D2Api:
             soup = BeautifulSoup(data, "lxml")
             tbody = soup.find("tbody")
             if tbody is None:
-                logger.warning(f"[l4] 在线玩家页无tbody: {data[:300]}")
-                return 401
+                # 无人在线时站点不渲染表格，只留 "暂无玩家活动记录" 占位
+                return []
             players: List[AnneOnlinePlayer] = []
             for tr in tbody.find_all("tr"):
                 tds = tr.find_all("td")
@@ -514,15 +529,14 @@ class L4D2Api:
             return data
         if isinstance(data, bytes):
             soup = BeautifulSoup(data, "lxml")
-            import re
 
             awards: List[AnneAward] = []
-            for cat_div in soup.find_all("div", style=re.compile(r"margin:\s*2rem\s+0\s+0\.8rem")):
-                category = cat_div.text.strip()
-                grid = cat_div.find_next_sibling("div", class_="awards-grid")
+            for heading in soup.find_all("h2", class_="awards-section-heading"):
+                category = heading.text.strip()
+                grid = heading.find_next_sibling("div", class_="awards-grid")
                 if not grid:
                     continue
-                for card in grid.find_all("div", class_="award-card"):
+                for card in grid.find_all("article", class_="award-card"):
                     icon = card.find("div", class_="award-icon")
                     info = card.find("div", class_="award-info")
                     if not info:
@@ -613,3 +627,158 @@ class L4D2Api:
                 },
             )
         return 401
+
+    async def get_ranking(self, board: str = "coop", page: int = 1) -> Union[AnneRanking, int]:
+        """排行榜。board 取 coop / versus，page 从 1 开始。"""
+        data = await self._l4_request(
+            ANNERANKINGAPI,
+            params={"type": board, "page": max(1, page)},
+            out_type="html",
+        )
+        if isinstance(data, int):
+            return data
+        if not isinstance(data, bytes):
+            return 401
+
+        soup = BeautifulSoup(data, "lxml")
+        table = soup.find("table")
+        if table is None:
+            return 401
+
+        rows: List[AnneRankRow] = []
+        for tr in table.find_all("tr")[1:]:
+            tds = tr.find_all("td")
+            if len(tds) < 4:
+                continue
+            link = tds[1].find("a", href=True)
+            steamid = ""
+            if link:
+                match = re.search(r"steamid=([^&]+)", link["href"])
+                if match:
+                    steamid = unquote(match.group(1))
+            rows.append(
+                cast(
+                    AnneRankRow,
+                    {
+                        "rank": tds[0].get_text(strip=True),
+                        "name": tds[1].get_text(strip=True),
+                        "score": tds[2].get_text(strip=True),
+                        "play_time": tds[3].get_text(strip=True),
+                        "steamid": steamid,
+                    },
+                )
+            )
+
+        max_page = 1
+        for a in soup.find_all("a", href=True):
+            match = re.search(r"page=(\d+)", a["href"])
+            if match:
+                max_page = max(max_page, int(match.group(1)))
+
+        return cast(
+            AnneRanking,
+            {"board": board, "page": max(1, page), "max_page": max_page, "rows": rows},
+        )
+
+    async def get_mvp(self) -> Union[AnneMvp, int]:
+        """今日 MVP 日报：纪录刷新、当日积分榜、高特通关。"""
+        data = await self._l4_request(ANNEMVPAPI, out_type="html")
+        if isinstance(data, int):
+            return data
+        if not isinstance(data, bytes):
+            return 401
+
+        soup = BeautifulSoup(data, "lxml")
+        date_text = ""
+        stamp = soup.find(class_="today-mvp-stamp")
+        if stamp is not None:
+            date_text = stamp.get_text(" ", strip=True)
+
+        def _section(cls: str) -> Tag | None:
+            return soup.find(class_=cls)
+
+        records: List[str] = []
+        col = _section("today-mvp-col-records")
+        if col is not None:
+            for item in col.find_all("li"):
+                text = item.get_text(" ", strip=True)
+                if text:
+                    records.append(text)
+
+        scores: List[AnneMvpScore] = []
+        col = _section("today-mvp-col-scores")
+        if col is not None:
+            for item in col.find_all("li"):
+                rank = item.find(class_="today-mvp-rank")
+                name = item.find(class_="today-mvp-map")
+                score = item.find(class_="today-mvp-time")
+                link = item.find("a", href=True)
+                steamid = ""
+                if link:
+                    match = re.search(r"steamid=([^&]+)", link["href"])
+                    if match:
+                        steamid = unquote(match.group(1))
+                scores.append(
+                    cast(
+                        AnneMvpScore,
+                        {
+                            "rank": rank.get_text(strip=True) if rank else "",
+                            "name": name.get_text(strip=True) if name else "",
+                            "score": score.get_text(strip=True) if score else "",
+                            "steamid": steamid,
+                        },
+                    )
+                )
+
+        clears: List[str] = []
+        col = _section("today-mvp-col-clears")
+        if col is not None:
+            for item in col.find_all("li"):
+                text = item.get_text(" ", strip=True)
+                if text:
+                    clears.append(text)
+
+        return cast(
+            AnneMvp,
+            {"date": date_text, "records": records, "scores": scores, "clears": clears},
+        )
+
+    async def get_bans(self, page: int = 1) -> Union[AnneBans, int]:
+        """封禁列表。page 从 1 开始。"""
+        data = await self._l4_request(ANNEBANAPI, params={"page": max(1, page)}, out_type="html")
+        if isinstance(data, int):
+            return data
+        if not isinstance(data, bytes):
+            return 401
+
+        soup = BeautifulSoup(data, "lxml")
+        table = soup.find("table")
+        if table is None:
+            return 401
+
+        rows: List[AnneBanRow] = []
+        for tr in table.find_all("tr")[1:]:
+            tds = tr.find_all("td")
+            if len(tds) < 6:
+                continue
+            rows.append(
+                cast(
+                    AnneBanRow,
+                    {
+                        "status": tds[0].get_text(strip=True),
+                        "player": tds[1].get_text(strip=True),
+                        "identity": tds[2].get_text(strip=True),
+                        "reason": tds[3].get_text(strip=True),
+                        "duration": tds[4].get_text(strip=True),
+                        "created": tds[5].get_text(strip=True),
+                    },
+                )
+            )
+
+        max_page = 1
+        for a in soup.find_all("a", href=True):
+            match = re.search(r"page=(\d+)", a["href"])
+            if match:
+                max_page = max(max_page, int(match.group(1)))
+
+        return cast(AnneBans, {"page": max(1, page), "max_page": max_page, "rows": rows})

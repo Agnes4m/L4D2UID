@@ -46,11 +46,24 @@
         "need_ck": false,
         "need_sk": false,
         "need_admin": false
-      },
+      }
+    ]
+  },
+  "切换平台": {
+    "desc": "只影响你自己的查询数据源，可用「平台设置」改全局默认",
+    "data": [
       {
         "name": "切换电信anne",
         "desc": "切换个人查询平台为电信anne",
         "eg": "切换电信anne",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "切换呆呆",
+        "desc": "切换个人查询平台为呆呆服",
+        "eg": "切换呆呆",
         "need_ck": false,
         "need_sk": false,
         "need_admin": false
@@ -133,6 +146,30 @@
         "name": "聊天",
         "desc": "查看 Anne 服务器游戏聊天记录",
         "eg": "聊天 / 聊天 云1 / 聊天 云1 30",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "排行",
+        "desc": "查看 Anne 服务器积分排行榜（合作/对抗，可分页）",
+        "eg": "排行 / 排行 对抗 / 排行 合作 2",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "mvp",
+        "desc": "查看今日 MVP：得分榜、6特以上纪录、10特以上通关",
+        "eg": "mvp",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "封禁",
+        "desc": "查看 Anne 服务器封禁名单（可分页）",
+        "eg": "封禁 / 封禁 2",
         "need_ck": false,
         "need_sk": false,
         "need_admin": false

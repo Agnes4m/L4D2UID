@@ -19,7 +19,6 @@ except ImportError:
 
 CHAT_HOST = "https://anne.trygek.com"
 CHAT_URL = f"{CHAT_HOST}/chat/"
-ANNEWEB_COOKIE = "ANNEWEB_STEAM=c154aac293df935767611f2b72eae854"
 
 
 class ChatApi:
@@ -42,7 +41,6 @@ class ChatApi:
                     scraper.get,
                     url,
                     timeout=30,
-                    cookies={"ANNEWEB_STEAM": "c154aac293df935767611f2b72eae854"},
                 )
                 resp = await asyncio.get_event_loop().run_in_executor(None, func)
                 if resp.status_code == 200:

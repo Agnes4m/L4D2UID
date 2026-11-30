@@ -1,3 +1,4 @@
+import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Dict, List, Tuple, Union
@@ -46,12 +47,63 @@ def _extract_room_key(p: AnneOnlinePlayer) -> Tuple[str, str]:
     return (raw.strip(), p.get("mode", ""))
 
 
+# core_font 是简体中文字体，emoji 与泰文/塔纳等异体字会渲染成方块，绘图前统一白名单过滤
+_FONT_SAFE_RE = re.compile(
+    "[^"
+    "\u0020-\u007e"  # ASCII
+    "\u00a0-\u04ff"  # 拉丁补充 / 希腊 / 西里尔
+    "\u2000-\u206f"  # 通用标点
+    "\u2100-\u214f"  # 字母式符号
+    "\u2190-\u21ff"  # 箭头
+    "\u2460-\u24ff"  # 带圈字符
+    "\u25a0-\u25ff"  # 几何图形
+    "\u2605\u2606\u266a\u266b"  # ★ ☆ ♪ ♫
+    "\u3000-\u303f"  # 中日标点
+    "\u3041-\u3096"  # 平假名
+    "\u30a1-\u30fa"  # 片假名
+    "\u3400-\u4dbf"  # CJK 扩展 A
+    "\u4e00-\u9fff"  # CJK
+    "\uff01-\uff5e"  # 全角
+    "]"
+)
+
+
+def _plain_text(text: str) -> str:
+    """只保留中文字体能渲染的字符，避免昵称里的生僻字符变方块。"""
+    return _FONT_SAFE_RE.sub("", text).strip()
+
+
+def _ellipsis(draw: ImageDraw.ImageDraw, text: str, font, max_w: int) -> str:
+    """按像素宽度截断，超出补省略号。"""
+    if draw.textlength(text, font=font) <= max_w:
+        return text
+    while text and draw.textlength(text + "…", font=font) > max_w:
+        text = text[:-1]
+    return text + "…"
+
+
+def _wrap_two_lines(draw: ImageDraw.ImageDraw, text: str, font, max_w: int) -> Tuple[str, str]:
+    """按像素宽度折成两行，第二行超出补省略号。"""
+    if draw.textlength(text, font=font) <= max_w:
+        return text, ""
+    line1 = ""
+    rest = text
+    for i in range(1, len(text) + 1):
+        if draw.textlength(text[:i], font=font) > max_w:
+            line1 = text[: i - 1]
+            rest = text[i - 1 :]
+            break
+    else:
+        line1, rest = text, ""
+    return line1, _ellipsis(draw, rest, font, max_w)
+
+
 async def draw_server_status_img(
     status: AnneStatus,
     players: List[AnneOnlinePlayer],
 ) -> Union[str, bytes]:
     img = _prepare_bg(900, 1800)
-    draw = ImageDraw.Draw(img)
+    draw = ImageDraw.Draw(img, "RGBA")
     w, _ = img.size
 
     # ── 顶部标题 ──
@@ -205,7 +257,7 @@ async def draw_server_status_img(
 
 async def draw_awards_img(awards: List[AnneAward]) -> Union[str, bytes]:
     img = _prepare_bg(900, 1800)
-    draw = ImageDraw.Draw(img)
+    draw = ImageDraw.Draw(img, "RGBA")
     w, _ = img.size
 
     for i in range(3):
@@ -219,7 +271,9 @@ async def draw_awards_img(awards: List[AnneAward]) -> Union[str, bytes]:
 
     cw, ch, cgap = 265, 123, 12
     for cat, items in categories.items():
-        draw.text((MARGIN_X, y), cat, font=l4_font_24, fill=Colors.ACCENT_CYAN + (240,))
+        if y > 1720:
+            break
+        draw.text((MARGIN_X, y), _plain_text(cat), font=l4_font_24, fill=Colors.ACCENT_CYAN + (240,))
         y += 32
         for idx, a in enumerate(items):
             if y > 1720:
@@ -235,13 +289,12 @@ async def draw_awards_img(awards: List[AnneAward]) -> Union[str, bytes]:
                 outline=Colors.PROFESSIONAL_BORDER + (100,),
                 width=1,
             )
-            draw.text((cx + 10, cy + 8), a["title"], font=l4_font_22, fill=Colors.ACCENT_CYAN + (240,))
-            desc = a["desc"]
-            d1 = desc[:14]
-            d2 = desc[14:28]
+            draw.text((cx + 10, cy + 8), _plain_text(a["title"]), font=l4_font_22, fill=Colors.ACCENT_CYAN + (240,))
+            d1, d2 = _wrap_two_lines(draw, _plain_text(a["desc"]), l4_font_16, cw - 20)
             draw.text((cx + 10, cy + 32), d1, font=l4_font_16, fill=Colors.TEXT_LIGHT_GRAY + (180,))
             draw.text((cx + 10, cy + 50), d2, font=l4_font_16, fill=Colors.TEXT_LIGHT_GRAY + (180,))
-            draw.text((cx + 10, cy + 70), a["winner"], font=l4_font_20, fill=Colors.TEXT_DARK + (240,))
+            winner = _ellipsis(draw, _plain_text(a["winner"]), l4_font_20, cw - 20)
+            draw.text((cx + 10, cy + 70), winner, font=l4_font_20, fill=Colors.TEXT_DARK + (240,))
             draw.text((cx + 10, cy + 94), f"成绩: {a['score']}", font=l4_font_20, fill=Colors.TEXT_LIGHT_GRAY + (200,))
         y += ((len(items) + 2) // 3) * (ch + cgap) + 15
 

@@ -159,8 +159,11 @@ async def send_l4_switch_paltform_msg(bot: Bot, ev: Event):
     elif "呆" in paltform:
         await L4D2Bind.switch_searchtype(qid, bot_id, "呆呆")
         return await bot.send("[l4] 切换呆呆服务器成功！")
+    elif "58" in paltform:
+        await L4D2Bind.switch_searchtype(qid, bot_id, "58")
+        return await bot.send("[l4] 切换58服务器成功！")
     else:
-        return await bot.send("[l4] 平台错误！")
+        return await bot.send("[l4] 平台错误！可选：电信anne / 呆呆 / 58")
 
 
 @l4_admin.on_command(

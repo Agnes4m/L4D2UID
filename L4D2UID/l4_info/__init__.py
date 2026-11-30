@@ -15,6 +15,7 @@ from ..utils.l4_config import l4d2_config
 from .anne import get_anne_player_img, get_anne_search_img
 from .api58 import get_api58_player_img
 from .daidai import get_daidai_player_img
+from .rank import l4_rank  # noqa: F401
 from .status import draw_awards_img, draw_server_status_img
 
 l4_user_info = SV("L4D2用户信息查询")
@@ -96,10 +97,13 @@ async def search_l4_info_msg(bot: Bot, ev: Event):
     tag = await L4D2Bind.get_searchtype(user_id)
     if tag is None or not tag:
         tag = "云"
+    if not arg:
+        return await bot.send("请输入要搜索的玩家昵称或 STEAM ID")
+    if tag != "云":
+        return await bot.send(f"当前数据源（{tag}）暂不支持搜索，请先使用「l4切换 电信anne」")
     logger.info(f"[l4]正在搜索服务器{tag}用户")
-    if tag == "云":
-        search_msg = await get_anne_search_img(arg)
-        await bot.send(search_msg)
+    search_msg = await get_anne_search_img(arg)
+    await bot.send(search_msg)
 
 
 @l4_user_info.on_command(("状态"), block=True)
