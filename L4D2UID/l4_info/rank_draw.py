@@ -2,50 +2,27 @@
 """排行榜 / 每日 MVP / 封禁名单 的图片渲染"""
 
 import re
+from asyncio import to_thread
 from pathlib import Path
 from typing import List, Union
 
-from gsuid_core.utils.image.convert import convert_img
+from gsuid_core.utils.image.convert import convert_img_sync
 from PIL import Image, ImageDraw
 
 from ..utils.api.models import AnneBans, AnneMvp, AnneRanking
 from ..utils.l4_font import l4_font_16, l4_font_20, l4_font_22, l4_font_24, l4_font_30
-from .pil_utils import Colors, prepare_bg
+from .pil_utils import Colors, ellipsis, plain_text, prepare_bg
 
 TEXTURED = Path(__file__).parent / "texture2d" / "anne"
 W = 900
 MARGIN_X = 40
 CONTENT_W = W - MARGIN_X * 2
 
-# 中文字体缺 emoji 与泰文/塔纳等异体字, 绘图前先过滤掉会渲染成方块的字符
-_FONT_SAFE_RE = re.compile(
-    "[^"
-    "\u0020-\u007e"
-    "\u00a0-\u04ff"
-    "\u2000-\u206f"
-    "\u2100-\u214f"
-    "\u2190-\u21ff"
-    "\u2460-\u24ff"
-    "\u25a0-\u25ff"
-    "\u2605\u2606\u266a\u266b"
-    "\u3000-\u303f"
-    "\u3041-\u3096"
-    "\u30a1-\u30fa"
-    "\u3400-\u4dbf"
-    "\u4e00-\u9fff"
-    "\uff01-\uff5e"
-    "]"
-)
-
 RANK_COLORS = [
     (250, 204, 21),
     (203, 213, 225),
     (251, 146, 60),
 ]
-
-
-def _plain(text: str) -> str:
-    return _FONT_SAFE_RE.sub("", text).strip()
 
 
 _RANK_NO_RE = re.compile(r"(\d+)")
@@ -60,14 +37,6 @@ def _rank_label(raw: str, fallback: int) -> str:
     """站点给的 rank 是「金 #1」这种, 只取数字部分画徽章。"""
     rank_num = _rank_number(raw)
     return str(rank_num or fallback)
-
-
-def _ellipsis(draw: ImageDraw.ImageDraw, text: str, font, max_w: float) -> str:
-    if draw.textlength(text, font=font) <= max_w:
-        return text
-    while text and draw.textlength(text + "…", font=font) > max_w:
-        text = text[:-1]
-    return text + "…"
 
 
 def _wrap(draw: ImageDraw.ImageDraw, text: str, font, max_w: float) -> List[str]:
@@ -121,6 +90,10 @@ def _section_title(draw: ImageDraw.ImageDraw, y: int, text: str) -> int:
 
 
 async def draw_ranking_img(ranking: AnneRanking, board_name: str) -> Union[str, bytes]:
+    return await to_thread(_render_ranking, ranking, board_name)
+
+
+def _render_ranking(ranking: AnneRanking, board_name: str) -> Union[str, bytes]:
     rows = ranking["rows"]
     if not rows:
         return f"[l4] {board_name}排行榜第 {ranking['page']} 页没有数据"
@@ -134,7 +107,7 @@ async def draw_ranking_img(ranking: AnneRanking, board_name: str) -> Union[str, 
     y = _header(
         draw,
         f"Anne 电信服 · {board_name}排行榜",
-        f"第 {ranking['page']}/{ranking['max_page']} 页 · 本页 {len(rows)} 名",
+        f"第 {ranking['page']} 页 · 本页 {len(rows)} 名",
     )
     y += 10
 
@@ -168,11 +141,11 @@ async def draw_ranking_img(ranking: AnneRanking, board_name: str) -> Union[str, 
             anchor="mt",
         )
 
-        name = _plain(row["name"]) or "未知玩家"
-        name = _ellipsis(draw, name, l4_font_22, CONTENT_W - 300)
+        name = plain_text(row["name"]) or "未知玩家"
+        name = ellipsis(draw, name, l4_font_22, CONTENT_W - 300)
         draw.text((MARGIN_X + 72, top + 10), name, font=l4_font_22, fill=(226, 232, 240))
 
-        play_time = _plain(row["play_time"])
+        play_time = plain_text(row["play_time"])
         if play_time:
             draw.text(
                 (W - MARGIN_X - 150, top + 12),
@@ -183,7 +156,7 @@ async def draw_ranking_img(ranking: AnneRanking, board_name: str) -> Union[str, 
             )
         draw.text(
             (W - MARGIN_X - 18, top + 8),
-            _plain(row["score"]) or "0",
+            plain_text(row["score"]) or "0",
             font=l4_font_22,
             fill=(56, 189, 248),
             anchor="rt",
@@ -200,10 +173,14 @@ async def draw_ranking_img(ranking: AnneRanking, board_name: str) -> Union[str, 
         y += 30
 
     footer_y = _footer(draw, y + 16, "anne.trygek.com/stats/ranking/")
-    return await convert_img(img.crop((0, 0, W, min(footer_y + 40, img.size[1]))))
+    return convert_img_sync(img.crop((0, 0, W, min(footer_y + 40, img.size[1]))))
 
 
 async def draw_mvp_img(mvp: AnneMvp) -> Union[str, bytes]:
+    return await to_thread(_render_mvp, mvp)
+
+
+def _render_mvp(mvp: AnneMvp) -> Union[str, bytes]:
     scores = mvp["scores"]
     records = mvp["records"]
     clears = mvp["clears"]
@@ -216,7 +193,7 @@ async def draw_mvp_img(mvp: AnneMvp) -> Union[str, bytes]:
     img = _canvas(est)
     draw = ImageDraw.Draw(img)
 
-    y = _header(draw, "Anne 每日 MVP", _plain(mvp["date"]) or "今日")
+    y = _header(draw, "Anne 每日 MVP", plain_text(mvp["date"]) or "今日")
     y += 8
 
     y = _section_title(draw, y, "今日得分榜")
@@ -234,15 +211,15 @@ async def draw_mvp_img(mvp: AnneMvp) -> Union[str, bytes]:
                 outline=(42, 52, 66),
                 width=1,
             )
-            rank_text = _plain(item["rank"]) or str(idx + 1)
+            rank_text = plain_text(item["rank"]) or str(idx + 1)
             rank_num = int(rank_text) if rank_text.isdigit() else 0
             rank_color = RANK_COLORS[rank_num - 1] if 1 <= rank_num <= 3 else (148, 163, 184)
             draw.text((MARGIN_X + 30, top + 8), rank_text, font=l4_font_20, fill=rank_color + (255,), anchor="mt")
-            name = _ellipsis(draw, _plain(item["name"]) or "未知玩家", l4_font_22, CONTENT_W - 260)
+            name = ellipsis(draw, plain_text(item["name"]) or "未知玩家", l4_font_22, CONTENT_W - 260)
             draw.text((MARGIN_X + 72, top + 9), name, font=l4_font_22, fill=(226, 232, 240))
             draw.text(
                 (W - MARGIN_X - 18, top + 8),
-                _plain(item["score"]) or "0",
+                plain_text(item["score"]) or "0",
                 font=l4_font_22,
                 fill=(56, 189, 248),
                 anchor="rt",
@@ -255,7 +232,7 @@ async def draw_mvp_img(mvp: AnneMvp) -> Union[str, bytes]:
         y += 38
     else:
         for text in records:
-            for line in _wrap(draw, _plain(text), l4_font_20, CONTENT_W - 20):
+            for line in _wrap(draw, plain_text(text), l4_font_20, CONTENT_W - 20):
                 draw.text((MARGIN_X + 14, y), line, font=l4_font_20, fill=(226, 232, 240))
                 y += line_h
         y += 12
@@ -266,16 +243,20 @@ async def draw_mvp_img(mvp: AnneMvp) -> Union[str, bytes]:
         y += 38
     else:
         for text in clears:
-            for line in _wrap(draw, _plain(text), l4_font_20, CONTENT_W - 20):
+            for line in _wrap(draw, plain_text(text), l4_font_20, CONTENT_W - 20):
                 draw.text((MARGIN_X + 14, y), line, font=l4_font_20, fill=(226, 232, 240))
                 y += line_h
         y += 12
 
     footer_y = _footer(draw, y + 16, "anne.trygek.com/stats/mvp.php")
-    return await convert_img(img.crop((0, 0, W, min(footer_y + 40, img.size[1]))))
+    return convert_img_sync(img.crop((0, 0, W, min(footer_y + 40, img.size[1]))))
 
 
 async def draw_bans_img(bans: AnneBans) -> Union[str, bytes]:
+    return await to_thread(_render_bans, bans)
+
+
+def _render_bans(bans: AnneBans) -> Union[str, bytes]:
     rows = bans["rows"]
     if not rows:
         return f"[l4] 封禁列表第 {bans['page']} 页没有数据"
@@ -288,13 +269,13 @@ async def draw_bans_img(bans: AnneBans) -> Union[str, bytes]:
     y = _header(
         draw,
         "Anne 服务器封禁名单",
-        f"第 {bans['page']}/{bans['max_page']} 页 · 本页 {len(rows)} 条",
+        f"第 {bans['page']} 页 · 本页 {len(rows)} 条",
     )
     y += 10
 
     for idx, row in enumerate(rows):
         top = y + idx * row_h
-        status = _plain(row["status"])
+        status = plain_text(row["status"])
         active = "生效" in status
         accent = (251, 113, 133) if active else (130, 146, 166)
         draw.rounded_rectangle(
@@ -310,7 +291,7 @@ async def draw_bans_img(bans: AnneBans) -> Union[str, bytes]:
             fill=accent,
         )
 
-        player = _ellipsis(draw, _plain(row["player"]) or "未知玩家", l4_font_22, CONTENT_W - 220)
+        player = ellipsis(draw, plain_text(row["player"]) or "未知玩家", l4_font_22, CONTENT_W - 220)
         draw.text((MARGIN_X + 18, top + 10), player, font=l4_font_22, fill=(226, 232, 240))
 
         badge = status or "未知"
@@ -329,15 +310,15 @@ async def draw_bans_img(bans: AnneBans) -> Union[str, bytes]:
             fill=accent + (255,),
         )
 
-        meta = " | ".join(_plain(v) for v in (row["identity"], row["duration"], row["created"]) if _plain(v))
+        meta = " | ".join(plain_text(v) for v in (row["identity"], row["duration"], row["created"]) if plain_text(v))
         draw.text(
             (MARGIN_X + 18, top + 44),
-            _ellipsis(draw, meta, l4_font_16, CONTENT_W - 40),
+            ellipsis(draw, meta, l4_font_16, CONTENT_W - 40),
             font=l4_font_16,
             fill=(130, 146, 166),
         )
 
-        reason = _ellipsis(draw, f"原因：{_plain(row['reason'])}", l4_font_16, CONTENT_W - 40)
+        reason = ellipsis(draw, f"原因：{plain_text(row['reason'])}", l4_font_16, CONTENT_W - 40)
         draw.text((MARGIN_X + 18, top + 68), reason, font=l4_font_16, fill=(148, 163, 184))
 
     y += len(rows) * row_h + 14
@@ -351,4 +332,4 @@ async def draw_bans_img(bans: AnneBans) -> Union[str, bytes]:
         y += 30
 
     footer_y = _footer(draw, y + 16, "anne.trygek.com/sourcebans.php")
-    return await convert_img(img.crop((0, 0, W, min(footer_y + 40, img.size[1]))))
+    return convert_img_sync(img.crop((0, 0, W, min(footer_y + 40, img.size[1]))))

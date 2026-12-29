@@ -105,14 +105,11 @@ async def send_cloud(bot: Bot, ev: Event):
 
 @l4_user_info.on_command(("状态"), block=True)
 async def send_server_status_msg(bot: Bot, ev: Event):
-    status = await l4_api.get_server_status()
+    status, players = await l4_api.get_snapshot()
     if isinstance(status, int):
         return await bot.send(get_error(status))
-    players = await l4_api.get_online_players()
     if isinstance(players, int):
         return await bot.send(get_error(players))
-    logger.info(f"状态数据: {json.dumps(status, ensure_ascii=False)}")
-    logger.info(f"在线玩家: {json.dumps(players[:3], ensure_ascii=False)}")
     out_msg = await draw_server_status_img(status, players)
     await bot.send(out_msg)
 

@@ -264,3 +264,91 @@ class BindingTests(unittest.IsolatedAsyncioTestCase):
                 with patch.object(admin, "monotonic", return_value=admin._until + 1):
                     self.assertEqual(await start(), 403)
                 admin.love.login.assert_awaited_once()
+
+    async def test_anne_snapshot(self):
+        import asyncio
+
+        from gsuid_core.plugins.L4D2UID.L4D2UID.utils.api import request
+
+        api = request.L4D2Api()
+        html = """<meta charset="utf-8"><div class="global-stats"><div class="gstat">
+        <div class="label">当前在线</div><div class="num">1</div></div></div>
+        <table><tbody><tr><td>1</td><td>玩家</td><td>模式</td><td>Anne云服#1</td>
+        <td>100</td><td>10分</td></tr></tbody></table>""".encode()
+        with patch.object(api, "_l4_request", AsyncMock(side_effect=[-1, b"invalid", html, html])) as fetch:
+            self.assertEqual(await api.get_online_players(), -1)
+            self.assertEqual(await api.get_online_players(), 401)
+            status, players = await asyncio.gather(api.get_server_status(), api.get_online_players())
+            self.assertEqual(status["online_now"], "1")
+            self.assertEqual(players[0]["name"], "玩家")
+            players.clear()
+            self.assertEqual(len(await api.get_online_players()), 1)
+            self.assertEqual(fetch.await_count, 3)
+            with patch.object(request, "monotonic", return_value=api._expires):
+                await api.get_snapshot()
+            self.assertEqual(fetch.await_count, 4)
+
+    async def test_page_retries(self):
+        from gsuid_core.plugins.L4D2UID.L4D2UID.utils.api import pages
+
+        with (
+            patch.object(pages, "_read", side_effect=[503, TimeoutError(), "ok", 403]) as get,
+            patch.object(pages.asyncio, "sleep", AsyncMock()),
+        ):
+            self.assertEqual(await pages.fetch_html("https://example.org"), "ok")
+            self.assertIsNone(await pages.fetch_html("https://example.org"))
+            self.assertEqual(get.call_count, 4)
+
+    async def test_map_requests(self):
+        from gsuid_core.plugins.L4D2UID.L4D2UID.l4_maps import api, draw
+
+        with patch.object(draw, "_download_thumb", AsyncMock(side_effect=["a", "b"])) as get:
+            self.assertEqual(await draw._thumbs(["x", "y", "x", ""]), {"x": "a", "y": "b"})
+            self.assertEqual(get.await_count, 2)
+        maps = api.GameMapsApi()
+        with patch.object(maps, "_fetch_html", AsyncMock(return_value=None)) as fetch:
+            self.assertEqual(await maps.search_maps("abc"), -1)
+            fetch.return_value = "<html></html>"
+            self.assertEqual(await maps.search_maps("abc"), [])
+
+    async def test_complete_ranking(self):
+        from gsuid_core.plugins.L4D2UID.L4D2UID.l4_info import rank
+
+        data = dict(board="versus", page=2, max_page=5, rows=list(range(51, 101)))
+        self.assertEqual(rank._parse_page("2 对抗"), 2)
+        self.ev.text = "对抗2"
+        with (
+            patch.object(rank.l4_api, "get_ranking", AsyncMock(return_value=data)) as fetch,
+            patch.object(rank, "draw_ranking_img", AsyncMock(return_value="ok")) as draw,
+        ):
+            await rank.send_l4_ranking_msg(self.bot, self.ev)
+            fetch.assert_awaited_once_with("versus", 2)
+            draw.assert_awaited_once_with(data, "对抗")
+            self.assertEqual(len(draw.await_args.args[0]["rows"]), 50)
+
+    async def test_thumb_cache(self):
+        import asyncio
+        from collections import OrderedDict
+
+        from gsuid_core.plugins.L4D2UID.L4D2UID.l4_maps import draw
+        from PIL import Image
+
+        with (
+            patch.object(draw, "_cache", OrderedDict()),
+            patch.object(draw, "_CACHE_BYTES", 16),
+            patch.object(draw, "fetch", AsyncMock(return_value=b"img")) as fetch,
+            patch.object(draw, "_decode", return_value=Image.new("RGBA", (2, 2))),
+        ):
+            await asyncio.gather(draw._download_thumb("a"), draw._download_thumb("a"))
+            await draw._download_thumb("a")
+            self.assertEqual(fetch.await_count, 1)
+            await draw._download_thumb("b")
+            self.assertEqual(list(draw._cache), ["b"])
+            with patch.object(draw, "monotonic", return_value=draw._cache["b"][0] + 1):
+                await draw._download_thumb("b")
+            self.assertEqual(fetch.await_count, 3)
+            fetch.return_value = None
+            await draw._download_thumb("c")
+            await draw._download_thumb("c")
+            self.assertEqual(fetch.await_count, 5)
+            self.assertFalse(draw._pending)

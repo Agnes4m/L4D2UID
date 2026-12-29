@@ -1,9 +1,10 @@
 """聊天记录图片渲染 —— Discord 风格"""
 
+import asyncio
 from pathlib import Path
 from typing import Dict, List, Union
 
-from gsuid_core.utils.image.convert import convert_img
+from gsuid_core.utils.image.convert import convert_img_sync
 from PIL import Image, ImageDraw
 
 from ..l4_info.pil_utils import Colors, prepare_bg
@@ -62,6 +63,10 @@ async def draw_chat_messages(
     groups: Dict[str, List],
     server_name: str = "",
 ) -> Union[str, bytes]:
+    return await asyncio.to_thread(_render_chat, groups, server_name)
+
+
+def _render_chat(groups, server_name):
     """绘制聊天记录 —— Discord 风格
 
     Args:
@@ -213,4 +218,4 @@ async def draw_chat_messages(
     _draw_footer(draw, footer_y, w)
     crop_h = min(footer_y + 70, img.size[1])
     img = img.crop((0, 0, w, crop_h))
-    return await convert_img(img)
+    return convert_img_sync(img)

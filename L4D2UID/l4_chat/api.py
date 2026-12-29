@@ -1,20 +1,12 @@
 """Anne 聊天记录 API"""
 
-import asyncio
 from typing import List, Optional, Union
 
 from bs4 import BeautifulSoup
 from gsuid_core.logger import logger
 
+from ..utils.api.pages import fetch_html
 from .models import ChatMessage
-
-try:
-    import cloudscraper
-
-    _scraper = cloudscraper.create_scraper()
-except ImportError:
-    _scraper = None
-    logger.warning("[l4_chat] cloudscraper 未安装")
 
 CHAT_HOST = "https://anne.trygek.com"
 CHAT_URL = f"{CHAT_HOST}/chat/"
@@ -23,26 +15,9 @@ CHAT_URL = f"{CHAT_HOST}/chat/"
 class ChatApi:
     """Anne 聊天记录 API 封装"""
 
-    async def _fetch_html(self, url: str) -> Optional[str]:
-        scraper = _scraper
-        if scraper is None:
-            return None
+    _fetch_html = staticmethod(fetch_html)
 
-        for attempt in range(3):
-            try:
-                resp = await asyncio.to_thread(scraper.get, url, timeout=30)
-                if resp.status_code == 200:
-                    return resp.text
-                logger.warning(f"[l4_chat] 请求失败 (第{attempt + 1}/3次): status={resp.status_code}")
-                if attempt < 2:
-                    await asyncio.sleep(2)
-            except Exception as e:
-                logger.warning(f"[l4_chat] 请求异常: {e}")
-                if attempt < 2:
-                    await asyncio.sleep(2)
-        return None
-
-    async def _parse_row(self, tr) -> Optional[ChatMessage]:
+    def _parse_row(self, tr) -> Optional[ChatMessage]:
         """解析表格行"""
         try:
             tds = tr.find_all("td")
@@ -132,7 +107,7 @@ class ChatApi:
 
         messages: List[ChatMessage] = []
         for tr in rows:
-            msg = await self._parse_row(tr)
+            msg = self._parse_row(tr)
             if msg:
                 messages.append(msg)
 

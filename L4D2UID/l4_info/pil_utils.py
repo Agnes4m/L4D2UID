@@ -1,9 +1,10 @@
 import math
 import random
+import re
 from pathlib import Path
 from typing import Optional
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 _IMAGE_CACHE: dict[Path, Image.Image] = {}
 
@@ -79,3 +80,38 @@ def load_image(path: Path) -> Image.Image:
             img = img.convert("RGBA")
         _IMAGE_CACHE[path] = img
     return _IMAGE_CACHE[path].copy()
+
+
+# core_font 是简体中文字体，emoji 与泰文/塔纳等异体字会渲染成方块，绘图前统一白名单过滤
+_FONT_SAFE_RE = re.compile(
+    "[^"
+    "\u0020-\u007e"  # ASCII
+    "\u00a0-\u04ff"  # 拉丁补充 / 希腊 / 西里尔
+    "\u2000-\u206f"  # 通用标点
+    "\u2100-\u214f"  # 字母式符号
+    "\u2190-\u21ff"  # 箭头
+    "\u2460-\u24ff"  # 带圈字符
+    "\u25a0-\u25ff"  # 几何图形
+    "\u2605\u2606\u266a\u266b"  # ★ ☆ ♪ ♫
+    "\u3000-\u303f"  # 中日标点
+    "\u3041-\u3096"  # 平假名
+    "\u30a1-\u30fa"  # 片假名
+    "\u3400-\u4dbf"  # CJK 扩展 A
+    "\u4e00-\u9fff"  # CJK
+    "\uff01-\uff5e"  # 全角
+    "]"
+)
+
+
+def plain_text(text: str) -> str:
+    """只保留中文字体能渲染的字符，避免昵称里的生僻字符变方块。"""
+    return _FONT_SAFE_RE.sub("", text).strip()
+
+
+def ellipsis(draw: ImageDraw.ImageDraw, text: str, font, max_w: int) -> str:
+    """按像素宽度截断，超出补省略号。"""
+    if draw.textlength(text, font=font) <= max_w:
+        return text
+    while text and draw.textlength(text + "…", font=font) > max_w:
+        text = text[:-1]
+    return text + "…"

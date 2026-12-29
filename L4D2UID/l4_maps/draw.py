@@ -1,41 +1,73 @@
 """地图列表图片渲染 - 使用 PIL 绘制深色风格图片"""
 
 import asyncio
-import functools
 import io
+from collections import OrderedDict
 from pathlib import Path
+from time import monotonic
 from typing import List, Optional, Union
 
 from gsuid_core.logger import logger
-from gsuid_core.utils.image.convert import convert_img
+from gsuid_core.utils.image.convert import convert_img_sync
 from PIL import Image, ImageDraw, ImageFont
 
 from ..l4_info.pil_utils import Colors, prepare_bg
+from ..utils.api.pages import fetch
 from ..utils.l4_font import l4_font_16, l4_font_20, l4_font_22, l4_font_30
-from .models import GameMap
+from .models import GameMap, MapDetail
 
-try:
-    import cloudscraper
 
-    _scraper = cloudscraper.create_scraper()
-except ImportError:
-    _scraper = None
-    logger.warning("[l4_maps] cloudscraper 未安装，无法下载缩略图")
+def _decode(data: bytes):
+    with Image.open(io.BytesIO(data)) as image:
+        if image.width * image.height > 16000000:
+            return None
+        image.thumbnail((960, 540))
+        return image.convert("RGBA")
+
+
+_CACHE_BYTES = 32 * 1024 * 1024
+_CACHE_SECONDS = 600
+_cache: OrderedDict[str, tuple[float, Image.Image]] = OrderedDict()
+_pending: dict[str, asyncio.Task] = {}
+
+
+def _size(image):
+    return image.width * image.height * 4
 
 
 async def _download_thumb(url: str) -> Optional[Image.Image]:
-    """使用 cloudscraper 下载缩略图（gamemaps.com 需要绕过 Cloudflare）"""
-    if not url or _scraper is None:
-        return None
+    cached = _cache.pop(url, None)
+    if cached and cached[0] > monotonic():
+        _cache[url] = cached
+        return cached[1]
+    if url not in _pending:
+        _pending[url] = asyncio.create_task(_load_thumb(url))
+    return await asyncio.shield(_pending[url])
+
+
+async def _load_thumb(url: str) -> Optional[Image.Image]:
     try:
-        func = functools.partial(_scraper.get, url, timeout=15)
-        resp = await asyncio.get_event_loop().run_in_executor(None, func)
-        if resp.status_code == 200:
-            return Image.open(io.BytesIO(resp.content)).convert("RGBA")
-        logger.warning(f"[l4_maps] 缩略图下载失败: status={resp.status_code}")
-    except Exception as e:
-        logger.warning(f"[l4_maps] 缩略图下载异常: {e}")
+        data = await fetch(url, image=True)
+        if isinstance(data, bytes):
+            image = await asyncio.to_thread(_decode, data)
+            if image is not None and _size(image) <= _CACHE_BYTES:
+                used = sum(_size(item) for _, item in _cache.values())
+                while used + _size(image) > _CACHE_BYTES:
+                    _, (_, oldest) = _cache.popitem(last=False)
+                    used -= _size(oldest)
+                _cache[url] = (monotonic() + _CACHE_SECONDS, image)
+            return image
+    except Exception as exc:
+        logger.warning(f"[l4_maps] 缩略图不可用 {type(exc).__name__}")
+    finally:
+        _pending.pop(url, None)
     return None
+
+
+async def _thumbs(urls):
+    unique = list(dict.fromkeys(url for url in urls if url))
+    images = await asyncio.gather(*(_download_thumb(url) for url in unique))
+    return dict(zip(unique, images))
 
 
 TEXTURED = Path(__file__).parent.parent / "l4_info" / "texture2d" / "anne"
@@ -106,7 +138,11 @@ def _truncate_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTyp
 
 
 async def draw_maps_list(maps: List[GameMap], section_title: str = "最新地图") -> Union[str, bytes]:
-    """绘制地图列表图片"""
+    images = await _thumbs(m["thumb"] for m in maps[:18])
+    return await asyncio.to_thread(_render_list, maps, section_title, images)
+
+
+def _render_list(maps, section_title, images):
     n = len(maps)
     if n == 0:
         return "没有找到相关地图"
@@ -153,7 +189,7 @@ async def draw_maps_list(maps: List[GameMap], section_title: str = "最新地图
         # 绘制缩略图区域 (如果可用)
         thumb_y = cy + 15
         if gm["thumb"]:
-            thumb_img = await _download_thumb(gm["thumb"])
+            thumb_img = images.get(gm["thumb"])
             if thumb_img:
                 thumb_img = thumb_img.resize((CARD_W - 20, 150))
                 img.paste(thumb_img, (cx + 10, thumb_y), thumb_img)
@@ -300,17 +336,20 @@ async def draw_maps_list(maps: List[GameMap], section_title: str = "最新地图
 
     crop_h = min(final_y + 80, img.size[1])
     img = img.crop((0, 0, img.size[0], crop_h))
-    return await convert_img(img)
+    return convert_img_sync(img)
 
 
 async def draw_map_detail(detail) -> Union[str, bytes]:
     """绘制地图详情图片"""
-    from .models import MapDetail
 
     if isinstance(detail, int):
         return f"获取地图详情失败 (错误码: {detail})"
 
-    d: MapDetail = detail
+    images = await _thumbs(detail.get("screenshots", [])[:4])
+    return await asyncio.to_thread(_render_detail, detail, images)
+
+
+def _render_detail(d: MapDetail, images):
 
     # ── 预计算高度（留足余量） ──
     desc_len = min(len(d.get("description", "")), 500)
@@ -421,7 +460,7 @@ async def draw_map_detail(detail) -> Union[str, bytes]:
         for idx, ss_url in enumerate(screenshots[:4]):
             sx = x + idx * (ss_w + ss_gap)
             sy = y
-            ss_img = await _download_thumb(ss_url)
+            ss_img = images.get(ss_url)
             if ss_img:
                 ss_img = ss_img.resize((ss_w, ss_h))
                 img.paste(ss_img, (sx, sy), ss_img)
@@ -493,4 +532,4 @@ async def draw_map_detail(detail) -> Union[str, bytes]:
     _draw_footer(draw, max(y + 10, 780))
     crop_h = min(y + 70, img.size[1])
     img = img.crop((0, 0, img.size[0], crop_h))
-    return await convert_img(img)
+    return convert_img_sync(img)

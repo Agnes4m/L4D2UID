@@ -1,6 +1,5 @@
 """gamemaps.com API 客户端 - 使用 cloudscraper 绕过 Cloudflare 防护"""
 
-from asyncio import sleep, to_thread
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import List, Optional, Union
@@ -8,6 +7,7 @@ from typing import List, Optional, Union
 from bs4 import BeautifulSoup
 from gsuid_core.logger import logger
 
+from ..utils.api.pages import fetch_html
 from .models import GameMap, MapDetail
 
 try:
@@ -25,32 +25,9 @@ L4D2_URL = f"{GAMEMAPS_HOST}/l4d2"
 class GameMapsApi:
     """gamemaps.com API 封装"""
 
-    async def _fetch_html(self, url: str) -> Optional[str]:
-        """获取页面 HTML（同步 cloudscraper 封装为异步）"""
-        scraper = _scraper
-        if scraper is None:
-            logger.error("[l4_maps] cloudscraper 不可用，无法获取页面")
-            return None
+    _fetch_html = staticmethod(fetch_html)
 
-        for attempt in range(3):
-            try:
-                resp = await to_thread(scraper.get, url, timeout=30)
-                if resp.status_code == 200:
-                    return resp.text
-                elif resp.status_code == 403:
-                    logger.warning(f"[l4_maps] 请求被拒绝(403): {url}")
-                    return None
-                else:
-                    logger.warning(f"[l4_maps] 请求失败 (第{attempt + 1}/3次): status={resp.status_code}")
-                    if attempt < 2:
-                        await sleep(2)
-            except Exception as e:
-                logger.warning(f"[l4_maps] 请求异常 (第{attempt + 1}/3次): {e}")
-                if attempt < 2:
-                    await sleep(2)
-        return None
-
-    async def _parse_map_item(self, article) -> Optional[GameMap]:
+    def _parse_map_item(self, article) -> Optional[GameMap]:
         """解析单个地图列表项 article 元素"""
         try:
             item_id = article.get("data-id", "")
@@ -161,7 +138,7 @@ class GameMapsApi:
                 header_text = h.get_text(strip=True) if h else ""
                 if "Latest Releases" in header_text:
                     for article in slider.find_all(class_="list-item-file"):
-                        parsed = await self._parse_map_item(article)
+                        parsed = self._parse_map_item(article)
                         if parsed and parsed["id"] not in seen_ids:
                             seen_ids.add(parsed["id"])
                             items.append(parsed)
@@ -176,7 +153,7 @@ class GameMapsApi:
                     header_text = h.get_text(strip=True) if h else ""
                     if "Featured" not in header_text:
                         for article in slider.find_all(class_="list-item-file"):
-                            parsed = await self._parse_map_item(article)
+                            parsed = self._parse_map_item(article)
                             if parsed and parsed["id"] not in seen_ids:
                                 seen_ids.add(parsed["id"])
                                 items.append(parsed)
@@ -203,7 +180,7 @@ class GameMapsApi:
                 header_text = h.get_text(strip=True) if h else ""
                 if "Trending Maps" in header_text:
                     for article in slider.find_all(class_="list-item-file"):
-                        parsed = await self._parse_map_item(article)
+                        parsed = self._parse_map_item(article)
                         if parsed and parsed["id"] not in seen_ids:
                             seen_ids.add(parsed["id"])
                             items.append(parsed)
@@ -232,7 +209,7 @@ class GameMapsApi:
         seen_ids: set = set()
 
         for article in soup.find_all(class_="list-item-file"):
-            parsed = await self._parse_map_item(article)
+            parsed = self._parse_map_item(article)
             if parsed and parsed["id"] not in seen_ids:
                 seen_ids.add(parsed["id"])
                 items.append(parsed)
@@ -265,7 +242,7 @@ class GameMapsApi:
         seen_ids: set = set()
 
         for article in soup.find_all(class_="list-item-file"):
-            parsed = await self._parse_map_item(article)
+            parsed = self._parse_map_item(article)
             if parsed and parsed["id"] not in seen_ids:
                 seen_ids.add(parsed["id"])
                 items.append(parsed)
@@ -293,7 +270,7 @@ class GameMapsApi:
         seen_ids: set = set()
 
         for article in soup.find_all(class_="list-item-file"):
-            parsed = await self._parse_map_item(article)
+            parsed = self._parse_map_item(article)
             if parsed and parsed["id"] not in seen_ids:
                 seen_ids.add(parsed["id"])
                 items.append(parsed)
@@ -317,37 +294,22 @@ class GameMapsApi:
         import asyncio
 
         # 并发获取前 3 页
-        async def _fetch_page(p: int) -> list:
-            url = f"{L4D2_URL}/maps?page={p}"
-            html = await self._fetch_html(url)
-            if html is None:
-                return []
+        pages = await asyncio.gather(*(self._fetch_html(f"{L4D2_URL}/maps?page={p}") for p in range(1, 4)))
+        if not any(pages):
+            return -1
+        for html in pages:
+            if not html:
+                continue
             soup = BeautifulSoup(html, "lxml")
-            items = []
             for article in soup.find_all(class_="list-item-file"):
-                parsed = await self._parse_map_item(article)
-                if parsed and parsed["id"] not in seen_ids:
-                    seen_ids.add(parsed["id"])
-                    if (
-                        keyword_lower in parsed["title"].lower()
-                        or keyword_lower in parsed["description"].lower()
-                        or keyword_lower in parsed["author"].lower()
-                    ):
-                        items.append(parsed)
-            return items
-
-        pages_results = await asyncio.gather(
-            _fetch_page(1),
-            _fetch_page(2),
-            _fetch_page(3),
-            return_exceptions=True,
-        )
-
-        for pr in pages_results:
-            if isinstance(pr, list):
-                results.extend(pr)
-            if len(results) >= 20:
-                break
+                item = self._parse_map_item(article)
+                if not item or item["id"] in seen_ids:
+                    continue
+                if any(keyword_lower in item[key].lower() for key in ("title", "description", "author")):
+                    seen_ids.add(item["id"])
+                    results.append(item)
+                    if len(results) == 20:
+                        return results
 
         logger.info(f'[l4_maps] 搜索 "{keyword}": 找到 {len(results)} 个结果')
         return results[:20]

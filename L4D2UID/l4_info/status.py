@@ -1,15 +1,16 @@
 import re
+from asyncio import to_thread
 from collections import defaultdict
 from pathlib import Path
 from typing import Dict, List, Tuple, Union
 
-from gsuid_core.utils.image.convert import convert_img
+from gsuid_core.utils.image.convert import convert_img_sync
 from PIL import Image, ImageDraw
 
 from ..utils.api.models import AnneAward, AnneOnlinePlayer, AnneStatus
 from ..utils.l4_font import l4_font_16, l4_font_20, l4_font_22, l4_font_24, l4_font_26, l4_font_30
 from .panel_redesign import MARGIN_X, draw_dark_stat_card
-from .pil_utils import Colors, prepare_bg
+from .pil_utils import Colors, ellipsis, plain_text, prepare_bg
 
 TEXTURED = Path(__file__).parent / "texture2d" / "anne"
 
@@ -47,41 +48,6 @@ def _extract_room_key(p: AnneOnlinePlayer) -> Tuple[str, str]:
     return (raw.strip(), p.get("mode", ""))
 
 
-# core_font 是简体中文字体，emoji 与泰文/塔纳等异体字会渲染成方块，绘图前统一白名单过滤
-_FONT_SAFE_RE = re.compile(
-    "[^"
-    "\u0020-\u007e"  # ASCII
-    "\u00a0-\u04ff"  # 拉丁补充 / 希腊 / 西里尔
-    "\u2000-\u206f"  # 通用标点
-    "\u2100-\u214f"  # 字母式符号
-    "\u2190-\u21ff"  # 箭头
-    "\u2460-\u24ff"  # 带圈字符
-    "\u25a0-\u25ff"  # 几何图形
-    "\u2605\u2606\u266a\u266b"  # ★ ☆ ♪ ♫
-    "\u3000-\u303f"  # 中日标点
-    "\u3041-\u3096"  # 平假名
-    "\u30a1-\u30fa"  # 片假名
-    "\u3400-\u4dbf"  # CJK 扩展 A
-    "\u4e00-\u9fff"  # CJK
-    "\uff01-\uff5e"  # 全角
-    "]"
-)
-
-
-def _plain_text(text: str) -> str:
-    """只保留中文字体能渲染的字符，避免昵称里的生僻字符变方块。"""
-    return _FONT_SAFE_RE.sub("", text).strip()
-
-
-def _ellipsis(draw: ImageDraw.ImageDraw, text: str, font, max_w: int) -> str:
-    """按像素宽度截断，超出补省略号。"""
-    if draw.textlength(text, font=font) <= max_w:
-        return text
-    while text and draw.textlength(text + "…", font=font) > max_w:
-        text = text[:-1]
-    return text + "…"
-
-
 def _wrap_two_lines(draw: ImageDraw.ImageDraw, text: str, font, max_w: int) -> Tuple[str, str]:
     """按像素宽度折成两行，第二行超出补省略号。"""
     if draw.textlength(text, font=font) <= max_w:
@@ -95,7 +61,7 @@ def _wrap_two_lines(draw: ImageDraw.ImageDraw, text: str, font, max_w: int) -> T
             break
     else:
         line1, rest = text, ""
-    return line1, _ellipsis(draw, rest, font, max_w)
+    return line1, ellipsis(draw, rest, font, max_w)
 
 
 def cloud_rooms(players: list[AnneOnlinePlayer]):
@@ -110,6 +76,10 @@ def cloud_rooms(players: list[AnneOnlinePlayer]):
 
 
 async def draw_cloud_img(players: list[AnneOnlinePlayer]) -> str | bytes:
+    return await to_thread(_render_cloud, players)
+
+
+def _render_cloud(players: list[AnneOnlinePlayer]) -> str | bytes:
     rooms = cloud_rooms(players)
     if not rooms:
         return "当前没有可显示的 Anne 云服在线记录"
@@ -130,28 +100,41 @@ async def draw_cloud_img(players: list[AnneOnlinePlayer]) -> str | bytes:
         accent = Colors.ACCENT_GREEN if rows else muted
         draw.rounded_rectangle((40, y, 860, y + 46 + 34 * len(rows)), radius=10, fill=(17, 27, 44))
         draw.rounded_rectangle((40, y + 9, 45, y + 37), radius=2, fill=accent)
-        details = _plain_text(server[server.find("[") :]) if "[" in server else ""
-        title = _ellipsis(draw, f"#{number}   {details}", l4_font_22, 690)
+        details = plain_text(server[server.find("[") :]) if "[" in server else ""
+        title = ellipsis(draw, f"#{number}   {details}", l4_font_22, 690)
         draw.text((60, y + 23), title, font=l4_font_22, fill=white, anchor="lm")
         draw.text((840, y + 23), f"{count} 人", font=l4_font_22, fill=accent, anchor="rm")
         y += 46
         for player in rows:
             draw.line((60, y, 840, y), fill=(40, 54, 75))
-            name = _ellipsis(draw, _plain_text(player["name"]) or "匿名玩家", l4_font_20, 300)
+            name = ellipsis(draw, plain_text(player["name"]) or "匿名玩家", l4_font_20, 300)
             draw.text((83, y + 16), name, font=l4_font_20, fill=white, anchor="lm")
             draw.text((508, y + 16), player["score"], font=l4_font_20, fill=Colors.ACCENT_CYAN, anchor="rm")
             draw.text((690, y + 16), player["playtime"], font=l4_font_20, fill=muted, anchor="rm")
             y += 34
         y += 12
     draw.text((40, y + 10), "仅展开不足 4 人的房间    ·    anne.trygek.com", font=l4_font_20, fill=muted)
-    return await convert_img(img)
+    return convert_img_sync(img)
 
 
 async def draw_server_status_img(
     status: AnneStatus,
     players: List[AnneOnlinePlayer],
 ) -> Union[str, bytes]:
-    img = _prepare_bg(900, 1800)
+    return await to_thread(_render_server_status, status, players)
+
+
+def _render_server_status(
+    status: AnneStatus,
+    players: List[AnneOnlinePlayer],
+) -> Union[str, bytes]:
+    # ── 按房间分组 ──
+    rooms: Dict[Tuple[str, str], List[AnneOnlinePlayer]] = defaultdict(list)
+    for p in players:
+        key = _extract_room_key(p)
+        rooms[key].append(p)
+
+    img = _prepare_bg(900, 480 + 44 * len(rooms) + 26 * len(players))
     draw = ImageDraw.Draw(img, "RGBA")
     w, _ = img.size
 
@@ -172,12 +155,6 @@ async def draw_server_status_img(
         y = 80 + (i // 3) * (card_h + vgap)
         draw_dark_stat_card(draw, (x, y), (card_w, card_h), label, str(status[key]), color)
 
-    # ── 按房间分组 ──
-    rooms: Dict[Tuple[str, str], List[AnneOnlinePlayer]] = defaultdict(list)
-    for p in players:
-        key = _extract_room_key(p)
-        rooms[key].append(p)
-
     # 排序：连接中... 排最后，其余按房间名排序
     sorted_rooms = sorted(
         rooms.items(),
@@ -190,7 +167,7 @@ async def draw_server_status_img(
     section_y = 80 + 2 * (card_h + vgap)
     draw.text(
         (MARGIN_X, section_y),
-        f"当前在线玩家 ({status['online_now']} 人 / {len(rooms)} 个房间)",
+        f"玩家名单（{len(players)} 条记录 / {len(rooms)} 个房间）",
         font=l4_font_26,
         fill=Colors.ACCENT_CYAN + (240,),
     )
@@ -279,10 +256,6 @@ async def draw_server_status_img(
 
         room_y += len(members) * row_h + 12
 
-        # 如果超出底部就截断
-        if room_y > 1100:
-            break
-
     # ── 底部 ──
     footer_y = max(room_y + 20, section_y + 60)
     draw.rounded_rectangle(
@@ -301,10 +274,14 @@ async def draw_server_status_img(
 
     crop_h = min(footer_y + 80, img.size[1])
     img = img.crop((0, 0, img.size[0], crop_h))
-    return await convert_img(img)
+    return convert_img_sync(img)
 
 
 async def draw_awards_img(awards: List[AnneAward]) -> Union[str, bytes]:
+    return await to_thread(_render_awards, awards)
+
+
+def _render_awards(awards: List[AnneAward]) -> Union[str, bytes]:
     img = _prepare_bg(900, 1800)
     draw = ImageDraw.Draw(img, "RGBA")
     w, _ = img.size
@@ -322,7 +299,7 @@ async def draw_awards_img(awards: List[AnneAward]) -> Union[str, bytes]:
     for cat, items in categories.items():
         if y > 1720:
             break
-        draw.text((MARGIN_X, y), _plain_text(cat), font=l4_font_24, fill=Colors.ACCENT_CYAN + (240,))
+        draw.text((MARGIN_X, y), plain_text(cat), font=l4_font_24, fill=Colors.ACCENT_CYAN + (240,))
         y += 32
         for idx, a in enumerate(items):
             if y > 1720:
@@ -338,11 +315,11 @@ async def draw_awards_img(awards: List[AnneAward]) -> Union[str, bytes]:
                 outline=Colors.PROFESSIONAL_BORDER + (100,),
                 width=1,
             )
-            draw.text((cx + 10, cy + 8), _plain_text(a["title"]), font=l4_font_22, fill=Colors.ACCENT_CYAN + (240,))
-            d1, d2 = _wrap_two_lines(draw, _plain_text(a["desc"]), l4_font_16, cw - 20)
+            draw.text((cx + 10, cy + 8), plain_text(a["title"]), font=l4_font_22, fill=Colors.ACCENT_CYAN + (240,))
+            d1, d2 = _wrap_two_lines(draw, plain_text(a["desc"]), l4_font_16, cw - 20)
             draw.text((cx + 10, cy + 32), d1, font=l4_font_16, fill=Colors.TEXT_LIGHT_GRAY + (180,))
             draw.text((cx + 10, cy + 50), d2, font=l4_font_16, fill=Colors.TEXT_LIGHT_GRAY + (180,))
-            winner = _ellipsis(draw, _plain_text(a["winner"]), l4_font_20, cw - 20)
+            winner = ellipsis(draw, plain_text(a["winner"]), l4_font_20, cw - 20)
             draw.text((cx + 10, cy + 70), winner, font=l4_font_20, fill=Colors.TEXT_DARK + (240,))
             draw.text((cx + 10, cy + 94), f"成绩: {a['score']}", font=l4_font_20, fill=Colors.TEXT_LIGHT_GRAY + (200,))
         y += ((len(items) + 2) // 3) * (ch + cgap) + 15
@@ -364,4 +341,4 @@ async def draw_awards_img(awards: List[AnneAward]) -> Union[str, bytes]:
 
     crop_h = min(footer_y + 80, img.size[1])
     img = img.crop((0, 0, img.size[0], crop_h))
-    return await convert_img(img)
+    return convert_img_sync(img)

@@ -1,5 +1,7 @@
 import re
-from asyncio import sleep
+from asyncio import Lock, sleep
+from copy import deepcopy
+from time import monotonic
 from typing import Any, Dict, List, Union, cast
 from urllib.parse import unquote
 
@@ -7,6 +9,7 @@ from bs4 import BeautifulSoup, Tag
 from gsuid_core.logger import logger
 from httpx import AsyncClient, RequestError
 
+from .anne_status import parse_players, parse_status
 from .api import (
     ANNEAWARDSAPI,
     ANNEBANAPI,
@@ -390,79 +393,32 @@ class L4D2Api:
             return -2
         return cast(Player58Response, raw["data"])
 
-    async def get_server_status(self) -> Union[AnneStatus, int]:
-        data = await self._l4_request(ANNESTATUSAPI)
-        if isinstance(data, int):
-            return data
-        if isinstance(data, bytes):
+    def __init__(self):
+        self._status_lock = Lock()
+        self._snapshot = None
+        self._expires = 0.0
+
+    async def get_snapshot(self):
+        async with self._status_lock:
+            if self._snapshot is not None and monotonic() < self._expires:
+                return deepcopy(self._snapshot)
+            data = await self._l4_request(ANNESTATUSAPI)
+            if isinstance(data, int):
+                return data, data
+            if not isinstance(data, bytes):
+                return 401, 401
             soup = BeautifulSoup(data, "lxml")
-            gstats = soup.find("div", class_="global-stats")
-            if gstats is None:
-                logger.warning(f"[l4] 状态页无global-stats: {data[:300]}")
-                return 401
-            stats: dict[str, str] = {}
-            for card in gstats.find_all("div", class_="gstat"):
-                num = card.find("div", class_="num")
-                label = card.find("div", class_="label")
-                if num and label:
-                    stats[label.text.strip()] = num.text.strip()
-            return cast(
-                AnneStatus,
-                {
-                    "total_players": stats.get("总玩家数", "0"),
-                    "total_kills": stats.get("总击杀数", "0"),
-                    "total_headshots": stats.get("总爆头数", "0"),
-                    "online_now": stats.get("当前在线", "0"),
-                    "today_online": stats.get("今日在线过", "0"),
-                    "active_30d": stats.get("30天内活跃", "0"),
-                },
-            )
-        return 401
+            status, players = parse_status(soup), parse_players(soup)
+            if not isinstance(status, int) and not isinstance(players, int):
+                self._snapshot = deepcopy((status, players))
+                self._expires = monotonic() + 10
+            return status, players
+
+    async def get_server_status(self) -> Union[AnneStatus, int]:
+        return (await self.get_snapshot())[0]
 
     async def get_online_players(self) -> Union[List[AnneOnlinePlayer], int]:
-        data = await self._l4_request(ANNESTATUSAPI)
-        if isinstance(data, int):
-            return data
-        if isinstance(data, bytes):
-            soup = BeautifulSoup(data, "lxml")
-            tbody = soup.find("tbody")
-            if tbody is None:
-                # 无人在线时站点不渲染表格，只留 "暂无玩家活动记录" 占位
-                return []
-            players: List[AnneOnlinePlayer] = []
-            for tr in tbody.find_all("tr"):
-                tds = tr.find_all("td")
-                if len(tds) < 6:
-                    continue
-                rank = tds[0].text.strip()
-                link = tds[1].find("a", class_="player-link")
-                name = link.text.strip() if link else tds[1].text.strip()
-                steamid = ""
-                if link and link.get("href"):
-                    from urllib.parse import parse_qs, urlparse
-
-                    qs = parse_qs(urlparse(link["href"]).query)
-                    steamid = qs.get("steamid", [""])[0]
-                mode = tds[2].text.strip()
-                server = tds[3].text.strip()
-                score = tds[4].text.strip()
-                playtime = tds[5].text.strip()
-                players.append(
-                    cast(
-                        AnneOnlinePlayer,
-                        {
-                            "rank": rank,
-                            "name": name,
-                            "steamid": steamid,
-                            "mode": mode,
-                            "server": server,
-                            "score": score,
-                            "playtime": playtime,
-                        },
-                    )
-                )
-            return players
-        return 401
+        return (await self.get_snapshot())[1]
 
     async def get_awards(self) -> Union[List[AnneAward], int]:
         data = await self._l4_request(ANNEAWARDSAPI)
