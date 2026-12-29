@@ -1,6 +1,8 @@
 """gamemaps.com API 客户端 - 使用 cloudscraper 绕过 Cloudflare 防护"""
 
 from asyncio import sleep, to_thread
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import List, Optional, Union
 
 from bs4 import BeautifulSoup
@@ -568,7 +570,6 @@ class GameMapsApi:
                 dl_path = resp.headers.get("Location", "")
                 if dl_path:
                     dl_url = urljoin(GAMEMAPS_HOST, dl_path)
-                    logger.info(f"[l4_maps] 下载链接: {dl_url}")
                     return dl_url
 
             logger.warning(f"[l4_maps] 获取下载链接失败: status={resp.status_code}")
@@ -576,6 +577,37 @@ class GameMapsApi:
         except Exception as e:
             logger.error(f"[l4_maps] 获取下载链接异常: {e}")
             return -1
+
+
+def save_map(response, target: Path) -> int:
+    response.raise_for_status()
+    if response.status_code != 200:
+        raise ValueError("地图下载响应不完整")
+    expected = int(response.headers.get("content-length", 0))
+    signatures = (b"PK\x03\x04", b"Rar!\x1a\x07", b"7z\xbc\xaf\x27\x1c", b"\x34\x12\xaa\x55")
+    tmp = NamedTemporaryFile(dir=target.parent, delete=False)
+    temp_path = Path(tmp.name)
+    try:
+        with tmp as output:
+            for chunk in response.iter_content(chunk_size=65536):
+                output.write(chunk)
+            size = output.tell()
+        with temp_path.open("rb") as source:
+            if not source.read(8).startswith(signatures):
+                raise ValueError("下载内容不是支持的地图文件")
+        if expected and not response.headers.get("content-encoding") and size != expected:
+            raise ValueError("地图文件下载不完整")
+        temp_path.replace(target)
+        return size
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def download_map(url: str, target: Path) -> int:
+    if _scraper is None:
+        raise RuntimeError("缺少 cloudscraper")
+    with _scraper.get(url, stream=True, timeout=(10, 30)) as response:
+        return save_map(response, target)
 
 
 game_maps_api = GameMapsApi()

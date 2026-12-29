@@ -7,14 +7,15 @@ from PIL import Image
 
 from .get_help import ICON, get_help
 
-sv_csgo_help = SV("l4帮助")
+sv_l4_help = SV("l4帮助")
 
 
-@sv_csgo_help.on_fullmatch(("帮助"))
+@sv_l4_help.on_fullmatch(("帮助"))
 async def send_help_img(bot: Bot, ev: Event):
     logger.info("开始执行[l4帮助]")
     im = await get_help()
     await bot.send(im)
 
 
-register_help("L4D2UID", "l4帮助", Image.open(ICON))
+with Image.open(ICON) as icon:
+    register_help("L4D2UID", "l4帮助", icon.copy())

@@ -1,5 +1,8 @@
 """L4D2 第三方地图搜索 - gamemaps.com"""
 
+import re
+from asyncio import to_thread
+
 from gsuid_core.bot import Bot
 from gsuid_core.data_store import get_res_path
 from gsuid_core.logger import logger
@@ -7,7 +10,7 @@ from gsuid_core.models import Event
 from gsuid_core.segment import MessageSegment
 from gsuid_core.sv import SV
 
-from .api import game_maps_api
+from .api import download_map, game_maps_api
 from .draw import draw_map_detail, draw_maps_list
 
 l4_maps = SV("L4D2地图")
@@ -145,18 +148,9 @@ async def send_l4_download_map_msg(bot: Bot, ev: Event):
 
     # 先获取地图信息用于文件名
     detail = await game_maps_api.get_map_detail(map_id)
-    file_name = f"l4d2_map_{map_id}"
-    if not isinstance(detail, int):
-        file_name = detail.get("file_name", f"l4d2_map_{map_id}")
-        if file_name:
-            # 保留扩展名
-            import re
-
-            m = re.search(r"\.(zip|vpk|rar|7z)", file_name, re.I)
-            if m:
-                file_name = f"l4d2_map_{map_id}{m.group(0)}"
-            else:
-                file_name = f"l4d2_map_{map_id}.zip"
+    name = detail.get("file_name") if isinstance(detail, dict) else None
+    match = re.search(r"\.(zip|vpk|rar|7z)$", name or "", re.I)
+    file_name = f"l4d2_map_{map_id}{match[0] if match else '.zip'}"
 
     save_dir = get_res_path("L4D2UID") / "downloads"
     save_dir.mkdir(parents=True, exist_ok=True)
@@ -164,36 +158,16 @@ async def send_l4_download_map_msg(bot: Bot, ev: Event):
 
     await bot.send(f"[l4] 开始下载 ({file_name})，文件较大请耐心等待...")
 
-    # 使用 cloudscraper 下载文件
     try:
-        import asyncio
+        downloaded = await to_thread(download_map, dl_url, save_path)
+    except Exception as exc:
+        logger.warning(f"[l4_maps] 地图 {map_id} 下载失败 {type(exc).__name__}")
+        return await bot.send(f"[l4] 下载失败，请前往地图详情页查看 https://www.gamemaps.com/details/{map_id}")
 
-        import cloudscraper
-
-        scraper = cloudscraper.create_scraper()
-
-        def _download():
-            r = scraper.get(dl_url, stream=True, timeout=300)
-            r.raise_for_status()
-            total = int(r.headers.get("content-length", 0))
-            downloaded = 0
-            with open(save_path, "wb") as f:
-                for chunk in r.iter_content(chunk_size=8192):
-                    if chunk:
-                        f.write(chunk)
-                        downloaded += len(chunk)
-            return downloaded, total
-
-        downloaded, total = await asyncio.get_event_loop().run_in_executor(None, _download)
-
-        size_mb = downloaded / 1024 / 1024
-        await bot.send(f"[l4] 下载完成！\n文件: {file_name}\n大小: {size_mb:.1f} MB")
-        try:
-            await bot.send(MessageSegment.file(save_path, file_name))
-        except Exception as e:
-            await bot.send(f"[l4] 上传到聊天失败: {e}\n文件已保存到本地: {save_path}")
-        logger.info(f"[l4_maps] 下载完成: {save_path} ({size_mb:.1f} MB)")
-    except Exception as e:
-        logger.error(f"[l4_maps] 下载失败: {e}")
-        # 文件下载失败时至少提供链接
-        await bot.send(f"[l4] 文件较大，下载到本地失败: {e}\n直链(有时效性): {dl_url}\n建议用浏览器打开后下载。")
+    size_mb = downloaded / 1024 / 1024
+    await bot.send(f"[l4] 下载完成！\n文件: {file_name}\n大小: {size_mb:.1f} MB")
+    try:
+        await bot.send(await to_thread(MessageSegment.file, save_path, file_name))
+    except Exception as exc:
+        logger.warning(f"[l4_maps] 上传失败 {type(exc).__name__}")
+        await bot.send(f"[l4] 上传失败，文件已保存在服务器下载目录 {file_name}")

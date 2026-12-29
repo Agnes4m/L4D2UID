@@ -1,0 +1,39 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>药抗登录管理</title>
+<style>
+body{background:#101a29;color:#eff6ff;font:16px/1.75 system-ui;margin:10vh auto;padding:1em;max-width:620px}
+main{padding:2em;background:#18273b;border-radius:18px}small,a{color:#81dbff}button{padding:.8em 1em;margin:6px 6px 6px 0;border:none;border-radius:8px;cursor:pointer}#start{background:#67e8ce}button:disabled{opacity:.45}p{color:#c4d4e7}output{display:block;margin:1em 0}
+</style><main><small>L4D2PLAY / 管理员</small><h1>药抗登录管理</h1>
+<p>可直接启动，或私聊机器人发送 <b>l4药抗登录</b> 获取一次性链接。点击启动后，在机器人桌面的专用浏览器完成登录。请勿把账号密码发给机器人。</p>
+$DESKTOP
+<div><button id="start">启动登录</button><button id="status">检查登录状态</button><button id="logout">清除本地会话</button></div>
+<output aria-live="polite"></output></main>
+<script nonce="$NONCE">
+let ticket=location.hash.slice(1)
+const out=document.querySelector('output'), start=document.querySelector('#start')
+history.replaceState(null,'',location.pathname)
+
+async function run(action){
+ try{
+  out.textContent='正在处理…'
+  const headers={'X-L4-Admin':'1'}
+  if(action==='start'){
+   if(!ticket){
+    const request=await fetch(location.pathname+'/ticket',{method:'POST',headers})
+    if(!request.ok) throw Error()
+    ticket=(await request.json()).ticket
+   }
+   headers['X-L4-Ticket']=ticket
+   ticket=''
+  }
+  const res=await fetch(location.pathname+'/'+action,{method:'POST',headers})
+  const data=await res.json()
+  out.textContent=data.message||data.detail||'请求失败'
+  start.disabled=!!data.running
+  if(data.running) setTimeout(()=>run('progress'),2000)
+ }catch{out.textContent='无法连接，请检查后台登录状态'}
+}
+for(const button of document.querySelectorAll('button')) button.onclick=()=>{
+ if(button.id!=='logout'||confirm('清除机器人专用浏览器的登录会话？'))run(button.id)
+}
+</script></html>

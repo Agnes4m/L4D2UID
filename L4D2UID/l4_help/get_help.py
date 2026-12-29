@@ -18,8 +18,9 @@ ICON = TEXT_PATH / "icon.png"
 PREFIX = get_plugin_available_prefix("L4D2UID")
 
 
-def get_footer():
-    return Image.open(TEXT_PATH / "footer.png")
+def load_image(path: Path):
+    with Image.open(path) as image:
+        return image.copy()
 
 
 async def get_help_data() -> Dict[str, PluginHelp]:
@@ -31,17 +32,15 @@ async def get_help():
     return await get_new_help(
         plugin_name="L4D2UID",
         plugin_info={f"v{L4D2UID_version}": ""},
-        plugin_icon=Image.open(ICON),
+        plugin_icon=load_image(ICON),
         plugin_help=await get_help_data(),
         plugin_prefix=PREFIX,
         help_mode="dark",
-        banner_bg=Image.open(
-            TEXT_PATH / "banner_bg.jpg",
-        ),
+        banner_bg=load_image(TEXT_PATH / "banner_bg.jpg"),
         banner_sub_text="求生之路2真好玩!",
-        help_bg=Image.open(TEXT_PATH / "bg.jpg"),
-        cag_bg=Image.open(TEXT_PATH / "cag_bg.png"),
+        help_bg=load_image(TEXT_PATH / "bg.jpg"),
+        cag_bg=load_image(TEXT_PATH / "cag_bg.png"),
         icon_path=ICON_PATH,
-        footer=get_footer(),
+        footer=load_image(TEXT_PATH / "footer.png"),
         enable_cache=True,
     )

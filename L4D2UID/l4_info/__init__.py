@@ -16,8 +16,10 @@ from ..utils.steam_convert import accounts, is_nickname, to_steam32, to_steam64
 from .anne import get_anne_player_img, get_anne_search_img
 from .api58 import get_api58_player_img
 from .daidai import get_daidai_player_img
+from .love import query_love
+from .love_admin import manage
 from .rank import l4_rank  # noqa: F401
-from .status import draw_awards_img, draw_server_status_img
+from .status import draw_awards_img, draw_cloud_img, draw_server_status_img
 
 l4_user_info = SV("L4D2用户信息查询")
 
@@ -68,6 +70,37 @@ async def search_l4_info_msg(bot: Bot, ev: Event):
     logger.info(f"[l4]正在搜索服务器{tag}用户")
     search_msg = await get_anne_search_img(arg)
     await bot.send(search_msg)
+
+
+@l4_user_info.on_command(("药抗", "love", "Love", "LOVE"), block=True)
+async def send_love(bot: Bot, ev: Event):
+    arg = ev.text.strip()
+    if arg in ("登录", "登录状态", "退出"):
+        return await bot.send(await manage(ev, arg))
+    if arg in ("排行", "排行榜"):
+        return await bot.send(await query_love("", "排行"))
+    history = arg.startswith("记录")
+    if history:
+        arg = arg.removeprefix("记录").strip()
+    if not arg:
+        row = await L4D2Bind.select_data(ev.at or ev.user_id, ev.bot_id)
+        try:
+            values = accounts(row.uid, row.steam32) if row else []
+        except ValueError as error:
+            return await bot.send(str(error))
+        if not values:
+            return await bot.send(get_error(302))
+        arg = values[0]
+    uid = to_steam64(arg)
+    if not uid:
+        return await bot.send("请输入有效的 Steam32 或 Steam64")
+    await bot.send(await query_love(uid, "记录" if history else ""))
+
+
+@l4_user_info.on_fullmatch(("云", "l4云"), block=True, prefix=False)
+async def send_cloud(bot: Bot, ev: Event):
+    players = await l4_api.get_online_players()
+    await bot.send(get_error(players) if isinstance(players, int) else await draw_cloud_img(players))
 
 
 @l4_user_info.on_command(("状态"), block=True)

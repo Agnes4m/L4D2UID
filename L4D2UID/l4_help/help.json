@@ -1,11 +1,11 @@
 {
   "基础服务": {
-    "desc": "需要先绑定uid",
+    "desc": "指定 SteamID 可直接查询",
     "data": [
       {
         "name": "绑定",
         "desc": "绑定你的steam UID（支持32位/64位自动识别）",
-        "eg": "绑定 STEAM_1:1xxx",
+        "eg": "绑定 STEAM_1:1:220052419",
         "need_ck": false,
         "need_sk": false,
         "need_admin": false
@@ -13,7 +13,7 @@
       {
         "name": "删除uid",
         "desc": "删除你的steam UID",
-        "eg": "删除uid STEAM_1:1xxx",
+        "eg": "删除uid STEAM_1:1:220052419",
         "need_ck": false,
         "need_sk": false,
         "need_admin": false
@@ -21,7 +21,7 @@
       {
         "name": "切换uid",
         "desc": "切换你的steam UID",
-        "eg": "切换uid STEAM_1:1xxx",
+        "eg": "切换uid STEAM_1:1:220052419",
         "need_ck": false,
         "need_sk": false,
         "need_admin": false
@@ -50,7 +50,7 @@
     ]
   },
   "切换平台": {
-    "desc": "只影响你自己的查询数据源，可用「平台设置」改全局默认",
+    "desc": "只影响个人查询，使用「l4切换 默认」恢复全局平台",
     "data": [
       {
         "name": "切换电信anne",
@@ -98,6 +98,22 @@
         "name": "帮助",
         "desc": "呼出该帮助界面",
         "eg": "帮助",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "药抗",
+        "desc": "L4D2PLAY 战绩，可指定 SteamID。另有药抗记录、药抗排行",
+        "eg": "药抗",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "云",
+        "desc": "云服在线图，少于 4 人时显示玩家、积分和游玩时间",
+        "eg": "云",
         "need_ck": false,
         "need_sk": false,
         "need_admin": false

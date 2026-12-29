@@ -98,6 +98,55 @@ def _wrap_two_lines(draw: ImageDraw.ImageDraw, text: str, font, max_w: int) -> T
     return line1, _ellipsis(draw, rest, font, max_w)
 
 
+def cloud_rooms(players: list[AnneOnlinePlayer]):
+    rooms: dict[int, list[AnneOnlinePlayer]] = defaultdict(list)
+    for player in players:
+        if match := re.match(r"Anne云服\s*#\s*(\d+)", player["server"].strip(), re.I):
+            rooms[int(match[1])].append(player)
+    return [
+        (number, group[0]["server"], len(group), group if len(group) < 4 else [])
+        for number, group in sorted(rooms.items())
+    ]
+
+
+async def draw_cloud_img(players: list[AnneOnlinePlayer]) -> str | bytes:
+    rooms = cloud_rooms(players)
+    if not rooms:
+        return "当前没有可显示的 Anne 云服在线记录"
+    height = 176 + sum(58 + 34 * len(rows) for _, _, _, rows in rooms)
+    img = _prepare_bg(900, height)
+    draw = ImageDraw.Draw(img, "RGBA")
+    draw.rectangle((0, 0, 900, height), fill=(8, 15, 29, 165))
+    white = (240, 246, 255)
+    muted = (175, 194, 218)
+    draw.text((40, 24), "Anne 云服", font=l4_font_30, fill=white)
+    summary = f"{len(rooms)} 个房间   /   {sum(room[2] for room in rooms)} 人在线"
+    draw.text((860, 46), summary, font=l4_font_22, fill=Colors.ACCENT_CYAN, anchor="rm")
+    draw.text((60, 79), "服务器  /  玩家", font=l4_font_20, fill=muted)
+    for x, label in [(508, "积分"), (690, "游玩时间"), (840, "人数")]:
+        draw.text((x, 79), label, font=l4_font_20, fill=muted, anchor="ra")
+    y = 116
+    for number, server, count, rows in rooms:
+        accent = Colors.ACCENT_GREEN if rows else muted
+        draw.rounded_rectangle((40, y, 860, y + 46 + 34 * len(rows)), radius=10, fill=(17, 27, 44))
+        draw.rounded_rectangle((40, y + 9, 45, y + 37), radius=2, fill=accent)
+        details = _plain_text(server[server.find("[") :]) if "[" in server else ""
+        title = _ellipsis(draw, f"#{number}   {details}", l4_font_22, 690)
+        draw.text((60, y + 23), title, font=l4_font_22, fill=white, anchor="lm")
+        draw.text((840, y + 23), f"{count} 人", font=l4_font_22, fill=accent, anchor="rm")
+        y += 46
+        for player in rows:
+            draw.line((60, y, 840, y), fill=(40, 54, 75))
+            name = _ellipsis(draw, _plain_text(player["name"]) or "匿名玩家", l4_font_20, 300)
+            draw.text((83, y + 16), name, font=l4_font_20, fill=white, anchor="lm")
+            draw.text((508, y + 16), player["score"], font=l4_font_20, fill=Colors.ACCENT_CYAN, anchor="rm")
+            draw.text((690, y + 16), player["playtime"], font=l4_font_20, fill=muted, anchor="rm")
+            y += 34
+        y += 12
+    draw.text((40, y + 10), "仅展开不足 4 人的房间    ·    anne.trygek.com", font=l4_font_20, fill=muted)
+    return await convert_img(img)
+
+
 async def draw_server_status_img(
     status: AnneStatus,
     players: List[AnneOnlinePlayer],

@@ -1,13 +1,11 @@
-import json as js
 import re
 from asyncio import sleep
-from copy import deepcopy
-from typing import Any, Dict, List, Literal, Optional, Union, cast
+from typing import Any, Dict, List, Union, cast
 from urllib.parse import unquote
 
 from bs4 import BeautifulSoup, Tag
 from gsuid_core.logger import logger
-from httpx import AsyncClient, ConnectError
+from httpx import AsyncClient, RequestError
 
 from .api import (
     ANNEAWARDSAPI,
@@ -44,7 +42,6 @@ from .models import (
 
 
 class L4D2Api:
-    ssl_verify = False
     _HEADER: Dict[str, str] = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36"
         "(KHTML, like Gecko) perfectworldarena/1.0.24060811   "
@@ -54,78 +51,37 @@ class L4D2Api:
     }
 
     async def _l4_request(
-        self,
-        url: str,
-        method: Literal["GET", "POST"] = "GET",
-        header: Optional[Dict[str, str]] = None,
-        params: Optional[Dict[str, Any]] = None,
-        json: Optional[Dict[str, Any]] = None,
-        data: Optional[Dict[str, Any]] = None,
-        out_type: Optional[str] = "json",
-    ) -> Union[Dict, bytes, int]:
-        request_header = deepcopy(self._HEADER)
-        if header:
-            request_header.update(header)
-
-        if json:
-            method = "POST"
-        for attempt in range(3):
-            try:
-                async with AsyncClient(verify=self.ssl_verify) as client:
-                    resp = await client.request(
-                        method,
-                        url=url,
-                        headers=request_header,
-                        params=params,
-                        json=json,
-                        data=data,
-                        timeout=300,
-                    )
-                break
-            except ConnectError as e:
-                logger.warning(f"[l4] 请求失败 (第{attempt + 1}/3次): {e}")
-                if attempt < 2:
-                    await sleep(2)
-                else:
-                    return -1
-        if resp.status_code == 404:
-            return 404
-
-        if out_type != "json":
-            try:
-                raw_data = resp.content
-            except ValueError:
-                logger.error(f"解析 JSON 数据失败: {resp.text}")
-                return 4001
-            return raw_data
-
-        else:
-            try:
-                raw_data = await resp.json()
-            except:  # noqa: E722
-                logger.error("未知的 Content-Type:")
-                _raw_data = resp.text
+        self, url: str, params: dict[str, Any] | None = None, *, out_type: str = "html"
+    ) -> dict | bytes | int:
+        async with AsyncClient(headers=self._HEADER, timeout=10, follow_redirects=True) as client:
+            for attempt in range(3):
                 try:
-                    raw_data = js.loads(_raw_data)
-                except:  # noqa: E722
-                    raw_data = {"result": {"error_code": -999, "data": _raw_data}}
-            try:
-                if not raw_data["result"]:
-                    return raw_data
-            except Exception:
-                return raw_data
-            if "result" in raw_data and "error_code" in raw_data["result"]:
-                return raw_data["result"]["error_code"]
-            elif raw_data["code"] != 0:
-                return raw_data["code"]
-            return raw_data
+                    resp = await client.get(url, params=params)
+                except RequestError as exc:
+                    logger.warning(f"[l4] {url} 请求失败 ({attempt + 1}/3) {type(exc).__name__}")
+                    if attempt == 2:
+                        return -1
+                else:
+                    if resp.is_success:
+                        if out_type == "html":
+                            return resp.content
+                        try:
+                            payload = resp.json()
+                        except ValueError:
+                            return -2
+                        return payload if isinstance(payload, dict) else -2
+                    if resp.status_code == 404:
+                        return 404
+                    if resp.status_code not in (502, 503, 504) or attempt == 2:
+                        logger.warning(f"[l4] {url} HTTP {resp.status_code}")
+                        return -1
+                await sleep(attempt + 1)
+        return -1
 
     async def search_player(self, keyword: str):
         data = await self._l4_request(
             ANNESEARCHAPI,
             params={"q": keyword},
-            method="GET",
-            out_type="html",
         )
         if isinstance(data, int):
             return data
@@ -187,7 +143,6 @@ class L4D2Api:
         data = await self._l4_request(
             ANNEPLAYERAPI,
             params=params,
-            out_type="html",
         )
         if isinstance(data, int):
             return data
@@ -421,36 +376,22 @@ class L4D2Api:
             return cast(AnnePlayer2, out_dict)
 
     async def play_info_58(self, steam_id: str) -> Union[Player58Response, int]:
-        for attempt in range(3):
-            try:
-                async with AsyncClient(verify=self.ssl_verify) as client:
-                    resp = await client.get(
-                        API58PLAYER,
-                        params={"steamid": steam_id},
-                        headers=self._HEADER,
-                        timeout=60,
-                    )
-                break
-            except ConnectError as e:
-                logger.warning(f"[l4] 58请求失败 (第{attempt + 1}/3次): {e}")
-                if attempt < 2:
-                    await sleep(2)
-                else:
-                    return -1
-        if resp.status_code == 404:
-            return 404
-        try:
-            raw = resp.json()
-        except Exception:
-            return -1
-        if raw.get("code") != 200:
-            return raw.get("code", -1)
+        raw = await self._l4_request(API58PLAYER, params={"steamid": steam_id}, out_type="json")
+        if isinstance(raw, int):
+            return raw
+        if not isinstance(raw, dict):
+            return -2
+        code = raw.get("code")
+        if code != 200:
+            return code if type(code) is int else -2
         if not raw.get("data"):
             return 401
+        if not isinstance(raw["data"], dict):
+            return -2
         return cast(Player58Response, raw["data"])
 
     async def get_server_status(self) -> Union[AnneStatus, int]:
-        data = await self._l4_request(ANNESTATUSAPI, out_type="html")
+        data = await self._l4_request(ANNESTATUSAPI)
         if isinstance(data, int):
             return data
         if isinstance(data, bytes):
@@ -479,7 +420,7 @@ class L4D2Api:
         return 401
 
     async def get_online_players(self) -> Union[List[AnneOnlinePlayer], int]:
-        data = await self._l4_request(ANNESTATUSAPI, out_type="html")
+        data = await self._l4_request(ANNESTATUSAPI)
         if isinstance(data, int):
             return data
         if isinstance(data, bytes):
@@ -524,7 +465,7 @@ class L4D2Api:
         return 401
 
     async def get_awards(self) -> Union[List[AnneAward], int]:
-        data = await self._l4_request(ANNEAWARDSAPI, out_type="html")
+        data = await self._l4_request(ANNEAWARDSAPI)
         if isinstance(data, int):
             return data
         if isinstance(data, bytes):
@@ -575,7 +516,7 @@ class L4D2Api:
         return 401
 
     async def get_statistics(self, rank_days: int = 30) -> Union[AnneStatistics, int]:
-        data = await self._l4_request(ANNESTATISTICSAPI, params={"rank_days": rank_days}, out_type="html")
+        data = await self._l4_request(ANNESTATISTICSAPI, params={"rank_days": rank_days})
         if isinstance(data, int):
             return data
         if isinstance(data, bytes):
@@ -633,7 +574,6 @@ class L4D2Api:
         data = await self._l4_request(
             ANNERANKINGAPI,
             params={"type": board, "page": max(1, page)},
-            out_type="html",
         )
         if isinstance(data, int):
             return data
@@ -682,7 +622,7 @@ class L4D2Api:
 
     async def get_mvp(self) -> Union[AnneMvp, int]:
         """今日 MVP 日报：纪录刷新、当日积分榜、高特通关。"""
-        data = await self._l4_request(ANNEMVPAPI, out_type="html")
+        data = await self._l4_request(ANNEMVPAPI)
         if isinstance(data, int):
             return data
         if not isinstance(data, bytes):
@@ -745,7 +685,7 @@ class L4D2Api:
 
     async def get_bans(self, page: int = 1) -> Union[AnneBans, int]:
         """封禁列表。page 从 1 开始。"""
-        data = await self._l4_request(ANNEBANAPI, params={"page": max(1, page)}, out_type="html")
+        data = await self._l4_request(ANNEBANAPI, params={"page": max(1, page)})
         if isinstance(data, int):
             return data
         if not isinstance(data, bytes):
