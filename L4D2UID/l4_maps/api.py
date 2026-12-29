@@ -1,6 +1,6 @@
 """gamemaps.com API 客户端 - 使用 cloudscraper 绕过 Cloudflare 防护"""
 
-from asyncio import sleep
+from asyncio import sleep, to_thread
 from typing import List, Optional, Union
 
 from bs4 import BeautifulSoup
@@ -14,9 +14,7 @@ try:
     _scraper = cloudscraper.create_scraper()
 except ImportError:
     _scraper = None
-    logger.warning("[l4_maps] cloudscraper 未安装，将使用 httpx（可能无法绕过 Cloudflare）")
-
-    _scraper = None
+    logger.warning("[l4_maps] cloudscraper 未安装，无法获取地图页面")
 
 GAMEMAPS_HOST = "https://www.gamemaps.com"
 L4D2_URL = f"{GAMEMAPS_HOST}/l4d2"
@@ -25,31 +23,16 @@ L4D2_URL = f"{GAMEMAPS_HOST}/l4d2"
 class GameMapsApi:
     """gamemaps.com API 封装"""
 
-    def __init__(self):
-        self._session = None
-
-    def _get_sync_scraper(self):
-        """获取同步 scraper 实例"""
-        if _scraper is not None:
-            return _scraper
-        return None
-
     async def _fetch_html(self, url: str) -> Optional[str]:
         """获取页面 HTML（同步 cloudscraper 封装为异步）"""
-        scraper = self._get_sync_scraper()
+        scraper = _scraper
         if scraper is None:
             logger.error("[l4_maps] cloudscraper 不可用，无法获取页面")
             return None
 
         for attempt in range(3):
             try:
-                resp = await sleep(0, result=None)  # yield control
-                # 使用 run_in_executor 避免阻塞事件循环
-                import asyncio
-                import functools
-
-                func = functools.partial(scraper.get, url, timeout=30)
-                resp = await asyncio.get_event_loop().run_in_executor(None, func)
+                resp = await to_thread(scraper.get, url, timeout=30)
                 if resp.status_code == 200:
                     return resp.text
                 elif resp.status_code == 403:
@@ -552,7 +535,7 @@ class GameMapsApi:
         logger.info(f"[l4_maps] 获取下载链接: {map_id}")
 
         # 先用 cloudscraper 访问详情页建立 session
-        scraper = self._get_sync_scraper()
+        scraper = _scraper
         if scraper is None:
             return -1
 

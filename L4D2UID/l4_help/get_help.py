@@ -5,7 +5,7 @@ from typing import Dict
 import aiofiles
 from gsuid_core.help.draw_new_plugin_help import get_new_help
 from gsuid_core.help.model import PluginHelp
-from gsuid_core.sv import get_plugin_prefix
+from gsuid_core.sv import get_plugin_available_prefix
 from PIL import Image
 
 from ..version import L4D2UID_version
@@ -15,7 +15,7 @@ ICON_PATH = Path(__file__).parent / "icon_path"
 TEXT_PATH = Path(__file__).parent / "texture2d"
 ICON = TEXT_PATH / "icon.png"
 
-PREFIX = get_plugin_prefix("L4D2UID")
+PREFIX = get_plugin_available_prefix("L4D2UID")
 
 
 def get_footer():

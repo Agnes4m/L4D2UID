@@ -4,12 +4,14 @@ from gsuid_core.data_store import get_res_path
 from gsuid_core.utils.plugins_config.gs_config import StringConfig
 from gsuid_core.utils.plugins_config.models import GSC, GsIntConfig, GsStrConfig
 
+PLATFORMS = ("电信anne", "呆呆", "58")
+
 CONIFG_DEFAULT: Dict[str, GSC] = {
     "platform": GsStrConfig(
-        "58平台",
+        "默认查询平台",
         "选择数据查询平台：电信anne / 呆呆 / 58",
         "电信anne",
-        ["电信anne", "呆呆", "58"],
+        list(PLATFORMS),
     ),
     "chat_default_count": GsIntConfig(
         "聊天默认条数",

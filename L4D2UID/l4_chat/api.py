@@ -1,7 +1,6 @@
 """Anne 聊天记录 API"""
 
 import asyncio
-import functools
 from typing import List, Optional, Union
 
 from bs4 import BeautifulSoup
@@ -24,25 +23,14 @@ CHAT_URL = f"{CHAT_HOST}/chat/"
 class ChatApi:
     """Anne 聊天记录 API 封装"""
 
-    def __init__(self):
-        self._session = None
-
-    def _get_scraper(self):
-        return _scraper
-
     async def _fetch_html(self, url: str) -> Optional[str]:
-        scraper = self._get_scraper()
+        scraper = _scraper
         if scraper is None:
             return None
 
         for attempt in range(3):
             try:
-                func = functools.partial(
-                    scraper.get,
-                    url,
-                    timeout=30,
-                )
-                resp = await asyncio.get_event_loop().run_in_executor(None, func)
+                resp = await asyncio.to_thread(scraper.get, url, timeout=30)
                 if resp.status_code == 200:
                     return resp.text
                 logger.warning(f"[l4_chat] 请求失败 (第{attempt + 1}/3次): status={resp.status_code}")
