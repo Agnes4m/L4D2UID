@@ -148,6 +148,7 @@ class AnneAward(TypedDict):
 
 
 class AnneStatistics(TypedDict):
+    snapshot: str
     total_zombie_kills: str
     total_headshots: str
     total_melee_kills: str
@@ -264,6 +265,7 @@ class AnneRankRow(TypedDict):
 
 
 class AnneRanking(TypedDict):
+    columns: str
     board: str
     page: int
     max_page: int

@@ -1,43 +1,6 @@
 {
-  "基础服务": {
-    "desc": "指定 SteamID 可直接查询",
-    "data": [
-      {
-        "name": "绑定",
-        "desc": "绑定你的steam UID（支持32位/64位自动识别）",
-        "eg": "绑定 STEAM_1:1:220052419",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "删除uid",
-        "desc": "删除你的steam UID",
-        "eg": "删除uid STEAM_1:1:220052419",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "切换uid",
-        "desc": "切换你的steam UID",
-        "eg": "切换uid STEAM_1:1:220052419",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "搜索",
-        "desc": "搜索steam玩家信息",
-        "eg": "搜索 xxx",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      }
-    ]
-  },
-  "数据查询": {
-    "desc": "默认查绑定steamid战绩，也可后带uid查询他人",
+  "电信 Anne": {
+    "desc": "排行与统计可加「帮助」查看全部选项",
     "data": [
       {
         "name": "查询",
@@ -46,11 +9,133 @@
         "need_ck": false,
         "need_sk": false,
         "need_admin": false
+      },
+      {
+        "name": "排行",
+        "desc": "积分、PPM、KPM、季度、历史、MVP（排行 帮助）",
+        "eg": "排行 MVP",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "统计",
+        "desc": "荣誉（默认）、全服、武器、地图竞速",
+        "eg": "统计 武器 AK47",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "状态",
+        "desc": "查看服务器状态（玩家数/在线/活跃）",
+        "eg": "状态",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "云",
+        "desc": "云服在线图，少于 4 人时显示玩家、积分和游玩时间",
+        "eg": "云",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "聊天",
+        "desc": "查看 Anne 服务器游戏聊天记录",
+        "eg": "聊天 云1 30",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
       }
     ]
   },
-  "切换平台": {
-    "desc": "只影响个人查询，使用「l4切换 默认」恢复全局平台",
+  "账号与查询": {
+    "desc": "先搜索昵称，再绑定 SteamID，支持 Steam32 和 Steam64",
+    "data": [
+      {
+        "name": "搜索",
+        "desc": "搜索steam玩家信息",
+        "eg": "搜索 昵称",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "绑定",
+        "desc": "绑定你的steam UID（支持32位/64位自动识别）",
+        "eg": "绑定 SteamID",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "切换uid",
+        "desc": "切换你的steam UID",
+        "eg": "切换uid SteamID",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "删除uid",
+        "desc": "删除你的steam UID",
+        "eg": "删除uid SteamID",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "药抗",
+        "desc": "L4D2PLAY 战绩，可指定 SteamID。另有药抗记录、药抗排行",
+        "eg": "药抗",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "封禁",
+        "desc": "查看 Anne 服务器封禁名单（可分页）",
+        "eg": "封禁 2",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      }
+    ]
+  },
+  "三方地图": {
+    "desc": "竞速见「统计 地图」，下载前请留意文件大小",
+    "data": [
+      {
+        "name": "地图",
+        "desc": "浏览/搜索 L4D2 第三方地图（来自 gamemaps.com）；默认可浏览模组用 l4地图 mod",
+        "eg": "地图 热门",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "地图详情",
+        "desc": "查看地图详细信息（需提供地图ID）",
+        "eg": "地图详情 35965",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "地图下载",
+        "desc": "下载地图文件到本地（文件较大，约 100-500MB）",
+        "eg": "地图下载 35965",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      }
+    ]
+  },
+  "平台与帮助": {
+    "desc": "切换只影响个人查询，平台设置仅限管理员",
     "data": [
       {
         "name": "切换电信anne",
@@ -75,12 +160,7 @@
         "need_ck": false,
         "need_sk": false,
         "need_admin": false
-      }
-    ]
-  },
-  "管理": {
-    "desc": "仅管理员可用",
-    "data": [
+      },
       {
         "name": "平台设置",
         "desc": "设置全局查询平台（电信anne/呆呆/58）",
@@ -88,104 +168,11 @@
         "need_ck": false,
         "need_sk": false,
         "need_admin": true
-      }
-    ]
-  },
-  "其他服务": {
-    "desc": "一些杂项服务",
-    "data": [
+      },
       {
         "name": "帮助",
         "desc": "呼出该帮助界面",
         "eg": "帮助",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "药抗",
-        "desc": "L4D2PLAY 战绩，可指定 SteamID。另有药抗记录、药抗排行",
-        "eg": "药抗",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "云",
-        "desc": "云服在线图，少于 4 人时显示玩家、积分和游玩时间",
-        "eg": "云",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "状态",
-        "desc": "查看服务器状态（玩家数/在线/活跃）",
-        "eg": "状态",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "统计",
-        "desc": "查看服务器荣誉殿堂（各项最佳玩家记录）",
-        "eg": "统计",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "地图",
-        "desc": "浏览/搜索 L4D2 第三方地图（来自 gamemaps.com）；默认可浏览模组用 l4地图 mod",
-        "eg": "地图 / 地图 热门 / 地图 co-op / 地图 mod",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "地图详情",
-        "desc": "查看地图详细信息（需提供地图ID）",
-        "eg": "地图详情 35965",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "地图下载",
-        "desc": "下载地图文件到本地（文件较大，约 100-500MB）",
-        "eg": "地图下载 25582",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "聊天",
-        "desc": "查看 Anne 服务器游戏聊天记录",
-        "eg": "聊天 / 聊天 云1 / 聊天 云1 30",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "排行",
-        "desc": "查看 Anne 服务器积分排行榜（合作/对抗，可分页）",
-        "eg": "排行 / 排行 对抗 / 排行 合作 2",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "mvp",
-        "desc": "查看今日 MVP：得分榜、6特以上纪录、10特以上通关",
-        "eg": "mvp",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "封禁",
-        "desc": "查看 Anne 服务器封禁名单（可分页）",
-        "eg": "封禁 / 封禁 2",
         "need_ck": false,
         "need_sk": false,
         "need_admin": false

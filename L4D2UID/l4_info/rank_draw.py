@@ -1,335 +1,100 @@
-# coding:utf-8
-"""排行榜 / 每日 MVP / 封禁名单 的图片渲染"""
-
 import re
 from asyncio import to_thread
-from pathlib import Path
-from typing import List, Union
+from math import cos, sin
 
-from gsuid_core.utils.image.convert import convert_img_sync
-from PIL import Image, ImageDraw
+from PIL import ImageDraw
 
 from ..utils.api.models import AnneBans, AnneMvp, AnneRanking
-from ..utils.l4_font import l4_font_16, l4_font_20, l4_font_22, l4_font_24, l4_font_30
-from .pil_utils import Colors, ellipsis, plain_text, prepare_bg
-
-TEXTURED = Path(__file__).parent / "texture2d" / "anne"
-W = 900
-MARGIN_X = 40
-CONTENT_W = W - MARGIN_X * 2
-
-RANK_COLORS = [
-    (250, 204, 21),
-    (203, 213, 225),
-    (251, 146, 60),
-]
+from .pil_utils import plain_text
+from .poster import GOLD, HEADER, INK, MINT, MUTED, PAPER, RED, canvas, finish, label, report, slash, wrap
 
 
-_RANK_NO_RE = re.compile(r"(\d+)")
+def _laurel(draw, y):
+    for side in (-1, 1):
+        for i in range(6):
+            angle = i * 0.21
+            x = 89 + side * (42 + 18 * sin(angle))
+            cy = y + 28 - 10 * i
+            draw.polygon([(x, cy), (x + side * 10, cy - 4), (x + side * 13, cy - 14), (x + side * 3, cy - 9)], GOLD)
+            draw.line((x, cy, x + side * 5 * cos(angle), cy - 12), GOLD, 2)
 
 
-def _rank_number(raw: str) -> int:
-    match = _RANK_NO_RE.search(raw)
-    return int(match.group(1)) if match else 0
-
-
-def _rank_label(raw: str, fallback: int) -> str:
-    """站点给的 rank 是「金 #1」这种, 只取数字部分画徽章。"""
-    rank_num = _rank_number(raw)
-    return str(rank_num or fallback)
-
-
-def _wrap(draw: ImageDraw.ImageDraw, text: str, font, max_w: float) -> List[str]:
-    lines: List[str] = []
-    line = ""
-    for ch in text:
-        if draw.textlength(line + ch, font=font) > max_w and line:
-            lines.append(line)
-            line = ch
+def _board(title, sub, rows, note, sections=(), page=1):
+    extras = []
+    for heading, records in sections:
+        lines = [line for record in records for line in wrap(record)]
+        if lines:
+            extras.append((heading, lines))
+    if not rows and not extras:
+        return "Anne · 暂无排名或通关记录"
+    height = HEADER + 120 + len(rows) * 57 + sum(66 + 37 * len(lines) for _, lines in extras)
+    image = canvas(0, title, sub, height)
+    d = ImageDraw.Draw(image)
+    y = HEADER + 6
+    for i, row in enumerate(rows):
+        match = re.search(r"\d+(?:,\d{3})*", row["rank"])
+        rank = int(match[0].replace(",", "")) if match else (page - 1) * 50 + i + 1
+        winner = rank == 1
+        h = 92 if winner else 57
+        cy = y + h // 2
+        info = row.get("play_time", "")
+        if winner:
+            slash(d, -12, y, 926, h - 2, RED)
+            _laurel(d, cy)
         else:
-            line += ch
-    if line:
-        lines.append(line)
-    return lines
-
-
-def _canvas(h: int) -> Image.Image:
-    return prepare_bg(TEXTURED / "bg", W, h)
-
-
-def _header(draw: ImageDraw.ImageDraw, title: str, subtitle: str = "") -> int:
-    draw.rectangle([(0, 0), (W, 96)], fill=(10, 14, 23))
-    draw.rectangle([(0, 92), (W, 96)], fill=(56, 189, 248))
-    draw.text((MARGIN_X, 22), title, font=l4_font_30, fill=(255, 255, 255, 235))
-    if subtitle:
-        draw.text((MARGIN_X, 62), subtitle, font=l4_font_20, fill=(148, 163, 184))
-    return 120
-
-
-def _footer(draw: ImageDraw.ImageDraw, y: int, source: str) -> int:
-    draw.rounded_rectangle(
-        [MARGIN_X, y, W - MARGIN_X, y + 40],
-        radius=8,
-        fill=(17, 24, 39),
-        outline=Colors.PROFESSIONAL_BORDER,
-        width=1,
-    )
-    draw.text(
-        (MARGIN_X + 15, y + 9),
-        f"数据来源: {source}",
-        font=l4_font_20,
-        fill=(148, 163, 184),
-    )
-    return y + 40
-
-
-def _section_title(draw: ImageDraw.ImageDraw, y: int, text: str) -> int:
-    draw.rectangle([(MARGIN_X, y + 3), (MARGIN_X + 4, y + 25)], fill=(56, 189, 248))
-    draw.text((MARGIN_X + 14, y), text, font=l4_font_24, fill=(226, 232, 240))
-    return y + 38
-
-
-async def draw_ranking_img(ranking: AnneRanking, board_name: str) -> Union[str, bytes]:
-    return await to_thread(_render_ranking, ranking, board_name)
-
-
-def _render_ranking(ranking: AnneRanking, board_name: str) -> Union[str, bytes]:
-    rows = ranking["rows"]
-    if not rows:
-        return f"[l4] {board_name}排行榜第 {ranking['page']} 页没有数据"
-
-    row_h = 46
-    title_h = 120
-    est = title_h + 40 + len(rows) * row_h + 120
-    img = _canvas(est)
-    draw = ImageDraw.Draw(img)
-
-    y = _header(
-        draw,
-        f"Anne 电信服 · {board_name}排行榜",
-        f"第 {ranking['page']} 页 · 本页 {len(rows)} 名",
-    )
-    y += 10
-
-    for idx, row in enumerate(rows):
-        top = y + idx * row_h
-        fill = (26, 34, 46) if idx % 2 == 0 else (21, 28, 38)
-        draw.rounded_rectangle(
-            [MARGIN_X, top, W - MARGIN_X, top + row_h - 6],
-            radius=8,
-            fill=fill,
-            outline=(42, 52, 66),
-            width=1,
-        )
-
-        rank_text = _rank_label(row["rank"], idx + 1)
-        rank_num = _rank_number(row["rank"])
-        rank_color = RANK_COLORS[rank_num - 1] if 1 <= rank_num <= 3 else (148, 163, 184)
-        if rank_num and rank_num <= 3:
-            draw.rounded_rectangle(
-                [MARGIN_X + 10, top + 8, MARGIN_X + 58, top + row_h - 14],
-                radius=6,
-                fill=(35, 46, 60),
-                outline=rank_color,
-                width=1,
-            )
-        draw.text(
-            (MARGIN_X + 34, top + 8),
-            rank_text,
-            font=l4_font_20,
-            fill=rank_color + (255,),
-            anchor="mt",
-        )
-
+            slash(d, 32, y + 7, 111, 42, PAPER)
+            slash(d, 134, y + 7, 20, 42, RED)
+            d.line((28, y + h - 1, 872, y + h - 1), "#706258")
+        label(d, (88, cy - 2), f"{rank:02}", 43 if winner else 27, PAPER if winner else INK, 79, "mm", True)
         name = plain_text(row["name"]) or "未知玩家"
-        name = ellipsis(draw, name, l4_font_22, CONTENT_W - 300)
-        draw.text((MARGIN_X + 72, top + 10), name, font=l4_font_22, fill=(226, 232, 240))
-
-        play_time = plain_text(row["play_time"])
-        if play_time:
-            draw.text(
-                (W - MARGIN_X - 150, top + 12),
-                play_time,
-                font=l4_font_16,
-                fill=(130, 146, 166),
-                anchor="rt",
-            )
-        draw.text(
-            (W - MARGIN_X - 18, top + 8),
-            plain_text(row["score"]) or "0",
-            font=l4_font_22,
-            fill=(56, 189, 248),
-            anchor="rt",
-        )
-
-    y += len(rows) * row_h + 14
-    if ranking["max_page"] > 1:
-        draw.text(
-            (MARGIN_X, y),
-            f"翻页：l4排行 {board_name} <页码> · 完整榜单见 anne.trygek.com",
-            font=l4_font_16,
-            fill=(130, 146, 166),
-        )
-        y += 30
-
-    footer_y = _footer(draw, y + 16, "anne.trygek.com/stats/ranking/")
-    return convert_img_sync(img.crop((0, 0, W, min(footer_y + 40, img.size[1]))))
+        label(d, (167, cy - 2), name, 40 if winner else 30, "white", 277 if info else 473, bold=winner)
+        if info:
+            label(d, (669, cy), info, 18, PAPER if winner else MUTED, 211, "rm")
+        label(d, (859, cy - 1), row["score"], 41 if winner else 31, MINT, 177 if info else 208, "rm", True)
+        y += h
+    for heading, lines in extras:
+        slash(d, 22, y + 8, 850, 46, RED)
+        label(d, (50, y + 29), heading, 25, PAPER, 795)
+        y += 66
+        for line in lines:
+            label(d, (44, y + 16), line, 23, "white", 812)
+            y += 37
+    return finish(image, y + 12, note)
 
 
-async def draw_mvp_img(mvp: AnneMvp) -> Union[str, bytes]:
-    return await to_thread(_render_mvp, mvp)
-
-
-def _render_mvp(mvp: AnneMvp) -> Union[str, bytes]:
-    scores = mvp["scores"]
-    records = mvp["records"]
-    clears = mvp["clears"]
-
-    score_h = 44
-    line_h = 30
-    est = 130 + 50 + max(1, len(scores)) * score_h + 60
-    est += 50 + max(1, len(records)) * line_h + 50
-    est += 50 + max(1, len(clears)) * line_h + 130
-    img = _canvas(est)
-    draw = ImageDraw.Draw(img)
-
-    y = _header(draw, "Anne 每日 MVP", plain_text(mvp["date"]) or "今日")
-    y += 8
-
-    y = _section_title(draw, y, "今日得分榜")
-    if not scores:
-        draw.text((MARGIN_X + 14, y), "暂无数据", font=l4_font_20, fill=(130, 146, 166))
-        y += 40
-    else:
-        for idx, item in enumerate(scores):
-            top = y + idx * score_h
-            fill = (26, 34, 46) if idx % 2 == 0 else (21, 28, 38)
-            draw.rounded_rectangle(
-                [MARGIN_X, top, W - MARGIN_X, top + score_h - 6],
-                radius=8,
-                fill=fill,
-                outline=(42, 52, 66),
-                width=1,
-            )
-            rank_text = plain_text(item["rank"]) or str(idx + 1)
-            rank_num = int(rank_text) if rank_text.isdigit() else 0
-            rank_color = RANK_COLORS[rank_num - 1] if 1 <= rank_num <= 3 else (148, 163, 184)
-            draw.text((MARGIN_X + 30, top + 8), rank_text, font=l4_font_20, fill=rank_color + (255,), anchor="mt")
-            name = ellipsis(draw, plain_text(item["name"]) or "未知玩家", l4_font_22, CONTENT_W - 260)
-            draw.text((MARGIN_X + 72, top + 9), name, font=l4_font_22, fill=(226, 232, 240))
-            draw.text(
-                (W - MARGIN_X - 18, top + 8),
-                plain_text(item["score"]) or "0",
-                font=l4_font_22,
-                fill=(56, 189, 248),
-                anchor="rt",
-            )
-        y += len(scores) * score_h + 14
-
-    y = _section_title(draw, y, "6 特以上纪录刷新")
-    if not records:
-        draw.text((MARGIN_X + 14, y), "今天还没有 6 特以上的纪录刷新", font=l4_font_20, fill=(130, 146, 166))
-        y += 38
-    else:
-        for text in records:
-            for line in _wrap(draw, plain_text(text), l4_font_20, CONTENT_W - 20):
-                draw.text((MARGIN_X + 14, y), line, font=l4_font_20, fill=(226, 232, 240))
-                y += line_h
-        y += 12
-
-    y = _section_title(draw, y + 6, "10 特以上通关")
-    if not clears:
-        draw.text((MARGIN_X + 14, y), "今天还没有 10 特以上的通关", font=l4_font_20, fill=(130, 146, 166))
-        y += 38
-    else:
-        for text in clears:
-            for line in _wrap(draw, plain_text(text), l4_font_20, CONTENT_W - 20):
-                draw.text((MARGIN_X + 14, y), line, font=l4_font_20, fill=(226, 232, 240))
-                y += line_h
-        y += 12
-
-    footer_y = _footer(draw, y + 16, "anne.trygek.com/stats/mvp.php")
-    return convert_img_sync(img.crop((0, 0, W, min(footer_y + 40, img.size[1]))))
-
-
-async def draw_bans_img(bans: AnneBans) -> Union[str, bytes]:
-    return await to_thread(_render_bans, bans)
-
-
-def _render_bans(bans: AnneBans) -> Union[str, bytes]:
-    rows = bans["rows"]
-    if not rows:
-        return f"[l4] 封禁列表第 {bans['page']} 页没有数据"
-
-    row_h = 96
-    est = 120 + 40 + len(rows) * row_h + 130
-    img = _canvas(est)
-    draw = ImageDraw.Draw(img)
-
-    y = _header(
-        draw,
-        "Anne 服务器封禁名单",
-        f"第 {bans['page']} 页 · 本页 {len(rows)} 条",
+async def draw_ranking_img(ranking: AnneRanking, board_name: str) -> str | bytes:
+    if not ranking["rows"]:
+        return f"[l4] {board_name}排行榜第 {ranking['page']} 页没有数据"
+    page = ranking["page"]
+    sub = f"第 {page} 页   /   {ranking['columns']}"
+    note = f"l4排行 {board_name} <页码>" if ranking["max_page"] > 1 else "玩家排行榜"
+    return await to_thread(
+        _board,
+        board_name + "榜" if not board_name.endswith("榜") else board_name,
+        sub,
+        ranking["rows"],
+        note,
+        page=page,
     )
-    y += 10
 
-    for idx, row in enumerate(rows):
-        top = y + idx * row_h
-        status = plain_text(row["status"])
-        active = "生效" in status
-        accent = (251, 113, 133) if active else (130, 146, 166)
-        draw.rounded_rectangle(
-            [MARGIN_X, top, W - MARGIN_X, top + row_h - 8],
-            radius=8,
-            fill=(26, 34, 46),
-            outline=(42, 52, 66),
-            width=1,
+
+async def draw_mvp_img(mvp: AnneMvp) -> str | bytes:
+    sections = (("6 特以上纪录刷新", mvp["records"]), ("10 特以上通关", mvp["clears"]))
+    return await to_thread(
+        _board, "每日 MVP", mvp["date"] or "今日", mvp["scores"], "今日得分榜   /   l4排行 MVP", sections
+    )
+
+
+async def draw_bans_img(bans: AnneBans) -> str | bytes:
+    if not bans["rows"]:
+        return f"[l4] 封禁列表第 {bans['page']} 页没有数据"
+    rows = []
+    for row in bans["rows"]:
+        rows.extend(
+            [
+                (row["player"], row["status"]),
+                "   /   ".join([row["identity"], row["duration"], row["created"]]),
+                f"原因  {row['reason']}",
+            ]
         )
-        draw.rounded_rectangle(
-            [MARGIN_X + 2, top + 8, MARGIN_X + 6, top + row_h - 16],
-            radius=2,
-            fill=accent,
-        )
-
-        player = ellipsis(draw, plain_text(row["player"]) or "未知玩家", l4_font_22, CONTENT_W - 220)
-        draw.text((MARGIN_X + 18, top + 10), player, font=l4_font_22, fill=(226, 232, 240))
-
-        badge = status or "未知"
-        badge_w = draw.textlength(badge, font=l4_font_16) + 18
-        draw.rounded_rectangle(
-            [W - MARGIN_X - badge_w - 14, top + 12, W - MARGIN_X - 14, top + 38],
-            radius=6,
-            fill=(35, 46, 60),
-            outline=accent,
-            width=1,
-        )
-        draw.text(
-            (W - MARGIN_X - badge_w - 5, top + 16),
-            badge,
-            font=l4_font_16,
-            fill=accent + (255,),
-        )
-
-        meta = " | ".join(plain_text(v) for v in (row["identity"], row["duration"], row["created"]) if plain_text(v))
-        draw.text(
-            (MARGIN_X + 18, top + 44),
-            ellipsis(draw, meta, l4_font_16, CONTENT_W - 40),
-            font=l4_font_16,
-            fill=(130, 146, 166),
-        )
-
-        reason = ellipsis(draw, f"原因：{plain_text(row['reason'])}", l4_font_16, CONTENT_W - 40)
-        draw.text((MARGIN_X + 18, top + 68), reason, font=l4_font_16, fill=(148, 163, 184))
-
-    y += len(rows) * row_h + 14
-    if bans["max_page"] > 1:
-        draw.text(
-            (MARGIN_X, y),
-            "翻页：l4封禁 <页码> · 完整名单见 anne.trygek.com/sourcebans.php",
-            font=l4_font_16,
-            fill=(130, 146, 166),
-        )
-        y += 30
-
-    footer_y = _footer(draw, y + 16, "anne.trygek.com/sourcebans.php")
-    return convert_img_sync(img.crop((0, 0, W, min(footer_y + 40, img.size[1]))))
+    return await to_thread(report, 2, "封禁记录", f"第 {bans['page']} 页", rows, "l4封禁 <页码>")

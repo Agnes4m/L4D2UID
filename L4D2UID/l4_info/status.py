@@ -1,23 +1,15 @@
 import re
 from asyncio import to_thread
 from collections import defaultdict
-from pathlib import Path
 from typing import Dict, List, Tuple, Union
 
-from gsuid_core.utils.image.convert import convert_img_sync
-from PIL import Image, ImageDraw
+from PIL import ImageDraw
 
 from ..utils.api.models import AnneAward, AnneOnlinePlayer, AnneStatus
-from ..utils.l4_font import l4_font_16, l4_font_20, l4_font_22, l4_font_24, l4_font_26, l4_font_30
+from ..utils.l4_font import l4_font_16, l4_font_20, l4_font_22, l4_font_24
 from .panel_redesign import MARGIN_X, draw_dark_stat_card
-from .pil_utils import Colors, ellipsis, plain_text, prepare_bg
-
-TEXTURED = Path(__file__).parent / "texture2d" / "anne"
-
-
-def _prepare_bg(w: int = 900, h: int = 1200) -> Image.Image:
-    return prepare_bg(TEXTURED / "bg", w, h)
-
+from .pil_utils import Colors, ellipsis, plain_text
+from .poster import HEADER, MINT, PAPER, RED, canvas, finish, label, slash
 
 STAT_CARDS = [
     ("总玩家数", "total_players", Colors.ACCENT_CYAN),
@@ -26,17 +18,6 @@ STAT_CARDS = [
     ("当前在线", "online_now", Colors.ACCENT_GREEN),
     ("今日在线过", "today_online", Colors.ACCENT_TEAL),
     ("30天活跃", "active_30d", Colors.ACCENT_PURPLE),
-]
-
-# 房间颜色循环
-ROOM_COLORS = [
-    (56, 189, 248),  # 蓝
-    (52, 211, 153),  # 绿
-    (167, 139, 250),  # 紫
-    (251, 113, 133),  # 红
-    (250, 204, 21),  # 黄
-    (45, 212, 191),  # 青
-    (251, 146, 60),  # 橙
 ]
 
 
@@ -83,22 +64,19 @@ def _render_cloud(players: list[AnneOnlinePlayer]) -> str | bytes:
     rooms = cloud_rooms(players)
     if not rooms:
         return "当前没有可显示的 Anne 云服在线记录"
-    height = 176 + sum(58 + 34 * len(rows) for _, _, _, rows in rooms)
-    img = _prepare_bg(900, height)
-    draw = ImageDraw.Draw(img, "RGBA")
-    draw.rectangle((0, 0, 900, height), fill=(8, 15, 29, 165))
-    white = (240, 246, 255)
-    muted = (175, 194, 218)
-    draw.text((40, 24), "Anne 云服", font=l4_font_30, fill=white)
+    height = HEADER + 120 + sum(58 + 34 * len(rows) for _, _, _, rows in rooms)
     summary = f"{len(rooms)} 个房间   /   {sum(room[2] for room in rooms)} 人在线"
-    draw.text((860, 46), summary, font=l4_font_22, fill=Colors.ACCENT_CYAN, anchor="rm")
-    draw.text((60, 79), "服务器  /  玩家", font=l4_font_20, fill=muted)
-    for x, label in [(508, "积分"), (690, "游玩时间"), (840, "人数")]:
-        draw.text((x, 79), label, font=l4_font_20, fill=muted, anchor="ra")
-    y = 116
+    img = canvas(2, "云服状态", summary, height)
+    draw = ImageDraw.Draw(img)
+    white = (240, 246, 255)
+    muted = (205, 190, 172)
+    draw.text((60, HEADER + 10), "服务器  /  玩家", font=l4_font_20, fill=muted)
+    for x, caption in [(508, "积分"), (690, "游玩时间"), (840, "人数")]:
+        draw.text((x, HEADER + 10), caption, font=l4_font_20, fill=muted, anchor="ra")
+    y = HEADER + 46
     for number, server, count, rows in rooms:
         accent = Colors.ACCENT_GREEN if rows else muted
-        draw.rounded_rectangle((40, y, 860, y + 46 + 34 * len(rows)), radius=10, fill=(17, 27, 44))
+        draw.rounded_rectangle((40, y, 860, y + 46 + 34 * len(rows)), radius=10, fill=(39, 34, 33))
         draw.rounded_rectangle((40, y + 9, 45, y + 37), radius=2, fill=accent)
         details = plain_text(server[server.find("[") :]) if "[" in server else ""
         title = ellipsis(draw, f"#{number}   {details}", l4_font_22, 690)
@@ -113,8 +91,7 @@ def _render_cloud(players: list[AnneOnlinePlayer]) -> str | bytes:
             draw.text((690, y + 16), player["playtime"], font=l4_font_20, fill=muted, anchor="rm")
             y += 34
         y += 12
-    draw.text((40, y + 10), "仅展开不足 4 人的房间    ·    anne.trygek.com", font=l4_font_20, fill=muted)
-    return convert_img_sync(img)
+    return finish(img, y, "仅展开不足 4 人的房间")
 
 
 async def draw_server_status_img(
@@ -134,26 +111,17 @@ def _render_server_status(
         key = _extract_room_key(p)
         rooms[key].append(p)
 
-    img = _prepare_bg(900, 480 + 44 * len(rooms) + 26 * len(players))
+    height = HEADER + 377 + 48 * len(rooms) + 30 * len(players)
+    img = canvas(2, "服务器状态", f"{len(rooms)} 个房间   /   {len(players)} 条在线记录", height)
     draw = ImageDraw.Draw(img, "RGBA")
-    w, _ = img.size
-
-    # ── 顶部标题 ──
-    for i in range(3):
-        draw.rectangle(
-            [(0, i * 40), (900, i * 40 + 40)],
-            fill=(56, 189, 248, int(80 * (1 - i / 3))),
-        )
-    draw.text((40, 22), "Anne 电信服 · 服务器状态", font=l4_font_30, fill=Colors.TEXT_DARK + (240,))
-
-    # ── 统计卡片 ──
+    w = img.width
     card_w, card_h, hgap, vgap = 210, 95, 50, 25
     cards_total = 3 * card_w + 2 * hgap
     cards_x = (w - cards_total) // 2
-    for i, (label, key, color) in enumerate(STAT_CARDS):
+    for i, (caption, key, color) in enumerate(STAT_CARDS):
         x = cards_x + (i % 3) * (card_w + hgap)
-        y = 80 + (i // 3) * (card_h + vgap)
-        draw_dark_stat_card(draw, (x, y), (card_w, card_h), label, str(status[key]), color)
+        y = HEADER + 20 + (i // 3) * (card_h + vgap)
+        draw_dark_stat_card(draw, (x, y), (card_w, card_h), caption, str(status[key]), color)
 
     # 排序：连接中... 排最后，其余按房间名排序
     sorted_rooms = sorted(
@@ -164,117 +132,25 @@ def _render_server_status(
         ),
     )
 
-    section_y = 80 + 2 * (card_h + vgap)
-    draw.text(
-        (MARGIN_X, section_y),
-        f"玩家名单（{len(players)} 条记录 / {len(rooms)} 个房间）",
-        font=l4_font_26,
-        fill=Colors.ACCENT_CYAN + (240,),
-    )
-
-    room_top = section_y + 40
-    room_y = room_top
-    room_color_idx = 0
-    row_h = 26
-    col_w = [20, 160, 90, 70]  # #, 玩家, 分数, 时间
-
-    for (map_name, mode), members in sorted_rooms:
-        accent = ROOM_COLORS[room_color_idx % len(ROOM_COLORS)]
-        room_color_idx += 1
-
-        # 房间标题栏（深色不透明底 + 彩色左边条 + 白色文字）
-        mode_tag = f"[{mode}]" if mode else ""
-        header_text = f"{map_name}  {mode_tag}  ({len(members)}人)"
-        header_h = 32
-
-        # 标题背景
-        draw.rounded_rectangle(
-            [MARGIN_X, room_y, w - MARGIN_X, room_y + header_h],
-            radius=6,
-            fill=(20, 28, 46, 255),
-            outline=accent + (200,),
-            width=1,
-        )
-        # 左侧彩色条
-        draw.rounded_rectangle(
-            [MARGIN_X + 2, room_y + 4, MARGIN_X + 6, room_y + header_h - 4],
-            radius=2,
-            fill=accent + (255,),
-        )
-        # 标题文字 — 白色
-        draw.text(
-            (MARGIN_X + 16, room_y + 4),
-            header_text,
-            font=l4_font_20,
-            fill=(255, 255, 255, 255),
-        )
-
-        room_y += header_h
-
-        # 玩家列表（实心深色交替行 + 白色文字）
-        for pi, p in enumerate(members):
-            ry = room_y + pi * row_h
-            # 交替行背景：深色/更深色 交替，不透明
-            if pi % 2 == 0:
-                row_bg = (17, 24, 39, 255)
-            else:
-                row_bg = (13, 18, 30, 255)
-            draw.rectangle(
-                [MARGIN_X, ry, w - MARGIN_X, ry + row_h],
-                fill=row_bg,
-            )
-
-            # 排名 — 浅灰色
-            draw.text(
-                (MARGIN_X + col_w[0] // 2 - 8, ry + 3),
-                p["rank"],
-                font=l4_font_16,
-                fill=(200, 200, 200, 255),
-            )
-            # 玩家名 — 白色
-            name_text = p["name"][:16]
-            draw.text(
-                (MARGIN_X + col_w[0] + 4, ry + 3),
-                name_text,
-                font=l4_font_16,
-                fill=(255, 255, 255, 255),
-            )
-            # 积分 — 房间主题色 (x右移150px)
-            draw.text(
-                (MARGIN_X + col_w[0] + col_w[1] + 4 + 200, ry + 3),
-                p["score"],
-                font=l4_font_16,
-                fill=accent + (255,),
-            )
-            # 游玩时间 — 浅灰 (左移20px)
-            draw.text(
-                (MARGIN_X + col_w[0] + col_w[1] + col_w[2] + 4 - 20, ry + 3),
-                p["playtime"],
-                font=l4_font_16,
-                fill=(180, 180, 180, 255),
-            )
-
-        room_y += len(members) * row_h + 12
-
-    # ── 底部 ──
-    footer_y = max(room_y + 20, section_y + 60)
-    draw.rounded_rectangle(
-        [MARGIN_X, footer_y, w - MARGIN_X, footer_y + 40],
-        radius=8,
-        fill=Colors.PROFESSIONAL_BG + (200,),
-        outline=Colors.PROFESSIONAL_BORDER + (80,),
-        width=1,
-    )
-    draw.text(
-        (MARGIN_X + 15, footer_y + 10),
-        "数据来源: anne.trygek.com",
-        font=l4_font_20,
-        fill=Colors.TEXT_LIGHT_GRAY + (150,),
-    )
-
-    crop_h = min(footer_y + 80, img.size[1])
-    img = img.crop((0, 0, img.size[0], crop_h))
-    return convert_img_sync(img)
+    y = HEADER + 265
+    for x, text in [(43, "排名"), (125, "在线玩家"), (548, "游戏时间"), (766, "积分")]:
+        label(draw, (x, y), text, 20, PAPER, 220)
+    y += 25
+    for (server, mode), members in sorted_rooms:
+        slash(draw, 23, y, 855, 38, RED)
+        label(draw, (49, y + 18), f"{server}   {mode}", 21, "white", 702)
+        label(draw, (848, y + 18), f"{len(members)} 人", 20, PAPER, 85, "rm")
+        y += 40
+        for i, player in enumerate(members):
+            if i % 2 == 0:
+                draw.rectangle((31, y, 869, y + 29), fill="#262323")
+            label(draw, (44, y + 14), player["rank"], 17, PAPER, 74)
+            label(draw, (125, y + 14), plain_text(player["name"]) or "匿名玩家", 18, "white", 400)
+            label(draw, (548, y + 14), player["playtime"], 17, PAPER, 185)
+            label(draw, (846, y + 14), player["score"], 18, MINT, 106, "rm")
+            y += 30
+        y += 8
+    return finish(img, y + 10)
 
 
 async def draw_awards_img(awards: List[AnneAward]) -> Union[str, bytes]:
@@ -282,28 +158,19 @@ async def draw_awards_img(awards: List[AnneAward]) -> Union[str, bytes]:
 
 
 def _render_awards(awards: List[AnneAward]) -> Union[str, bytes]:
-    img = _prepare_bg(900, 1800)
-    draw = ImageDraw.Draw(img, "RGBA")
-    w, _ = img.size
-
-    for i in range(3):
-        draw.rectangle([(0, i * 40), (900, i * 40 + 40)], fill=(56, 189, 248, int(80 * (1 - i / 3))))
-    draw.text((40, 22), "Anne 电信服 · 服务器荣誉殿堂", font=l4_font_30, fill=Colors.TEXT_DARK + (240,))
-
-    y = 140
     categories: Dict[str, List[AnneAward]] = {}
     for a in awards:
         categories.setdefault(a["category"], []).append(a)
 
     cw, ch, cgap = 265, 123, 12
+    y = HEADER + 15
+    height = y + 90 + sum(47 + (len(group) + 2) // 3 * (ch + cgap) for group in categories.values())
+    img = canvas(0, "荣誉殿堂", f"{len(categories)} 个类别   /   {len(awards)} 项荣誉", height)
+    draw = ImageDraw.Draw(img, "RGBA")
     for cat, items in categories.items():
-        if y > 1720:
-            break
         draw.text((MARGIN_X, y), plain_text(cat), font=l4_font_24, fill=Colors.ACCENT_CYAN + (240,))
         y += 32
         for idx, a in enumerate(items):
-            if y > 1720:
-                break
             col = idx % 3
             row = idx // 3
             cx = MARGIN_X + col * (cw + cgap)
@@ -324,21 +191,4 @@ def _render_awards(awards: List[AnneAward]) -> Union[str, bytes]:
             draw.text((cx + 10, cy + 94), f"成绩: {a['score']}", font=l4_font_20, fill=Colors.TEXT_LIGHT_GRAY + (200,))
         y += ((len(items) + 2) // 3) * (ch + cgap) + 15
 
-    footer_y = y + 10
-    draw.rounded_rectangle(
-        [MARGIN_X, footer_y, w - MARGIN_X, footer_y + 40],
-        radius=8,
-        fill=Colors.PROFESSIONAL_BG + (200,),
-        outline=Colors.PROFESSIONAL_BORDER + (80,),
-        width=1,
-    )
-    draw.text(
-        (MARGIN_X + 15, footer_y + 10),
-        "数据来源: anne.trygek.com",
-        font=l4_font_20,
-        fill=Colors.TEXT_LIGHT_GRAY + (150,),
-    )
-
-    crop_h = min(footer_y + 80, img.size[1])
-    img = img.crop((0, 0, img.size[0], crop_h))
-    return convert_img_sync(img)
+    return finish(img, y + 5)

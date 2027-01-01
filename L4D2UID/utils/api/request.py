@@ -3,7 +3,7 @@ from asyncio import Lock, sleep
 from copy import deepcopy
 from time import monotonic
 from typing import Any, Dict, List, Union, cast
-from urllib.parse import unquote
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from bs4 import BeautifulSoup, Tag
 from gsuid_core.logger import logger
@@ -13,6 +13,7 @@ from .anne_status import parse_players, parse_status
 from .api import (
     ANNEAWARDSAPI,
     ANNEBANAPI,
+    ANNEHISTORYAPI,
     ANNEMVPAPI,
     ANNEPLAYERAPI,
     ANNERANKINGAPI,
@@ -92,11 +93,11 @@ class L4D2Api:
             soup = BeautifulSoup(data, "lxml")
             tbody = soup.find("tbody")
             if tbody is None:
-                logger.warning(f"[l4] 搜索页面无tbody: {data[:500]}")
+                logger.warning("[l4] 搜索页面无tbody")
                 return 401
             tr_list = tbody.find_all("tr")
             if not tr_list:
-                logger.warning(f"[l4] 搜索页面tbody为空: {data[:500]}")
+                logger.warning("[l4] 搜索页面tbody为空")
                 return 401
 
             out_list: List[UserSearch] = []
@@ -160,7 +161,7 @@ class L4D2Api:
             # ── Profile header ──
             profile = soup.find("div", class_="profile-header")
             if profile is None:
-                logger.warning(f"[l4] 玩家页面无profile-header: {data[:300]}")
+                logger.warning("[l4] 玩家页面无profile-header")
                 return 401
             avatar_img = profile.find("img", class_="player-avatar")
             avatar = avatar_img.get("src", "") if avatar_img else ""
@@ -202,8 +203,8 @@ class L4D2Api:
             else:
                 meta_source = playtime = lasttime = ""
 
-            scope_el = soup.find("div", class_="profile-scope-current")
-            quarter_scope = scope_el.find("strong").text.strip() if scope_el else ""
+            scope_el = soup.select_one("div.profile-scope-current strong")
+            quarter_scope = scope_el.get_text(strip=True) if scope_el else ""
 
             # ── Rank overview ──
             total_rank = total_rank_total = quarter_rank = quarter_rank_total = ""
@@ -503,49 +504,69 @@ class L4D2Api:
                     if label and value:
                         summary[label.text.strip()] = value.text.strip()
 
+            if not stats:
+                return -2
             return cast(
                 AnneStatistics,
                 {
-                    "total_zombie_kills": stats.get("建服以来总击杀丧尸", "0"),
-                    "total_headshots": stats.get("全服总爆头数", "0"),
-                    "total_melee_kills": stats.get("全服总近战击杀", "0"),
-                    "avg_headshot_rate": stats.get("全服平均爆头率", "0%"),
-                    "smoker": si_kills.get("Smoker", "0"),
-                    "boomer": si_kills.get("Boomer", "0"),
-                    "hunter": si_kills.get("Hunter", "0"),
-                    "spitter": si_kills.get("Spitter", "0"),
-                    "jockey": si_kills.get("Jockey", "0"),
-                    "charger": si_kills.get("Charger", "0"),
-                    "rank_players": summary.get("玩家数", "0"),
-                    "rank_p50": summary.get("中位数", "0"),
-                    "rank_p90": summary.get("P90", "0"),
-                    "rank_p99": summary.get("P99", "0"),
-                    "rank_max": summary.get("最高分", "0"),
+                    "snapshot": summary.get("最新快照", "—"),
+                    "total_zombie_kills": stats.get("建服以来总击杀丧尸", "—"),
+                    "total_headshots": stats.get("全服总爆头数", "—"),
+                    "total_melee_kills": stats.get("全服总近战击杀", "—"),
+                    "avg_headshot_rate": stats.get("全服平均爆头率", "—"),
+                    "smoker": si_kills.get("Smoker", "—"),
+                    "boomer": si_kills.get("Boomer", "—"),
+                    "hunter": si_kills.get("Hunter", "—"),
+                    "spitter": si_kills.get("Spitter", "—"),
+                    "jockey": si_kills.get("Jockey", "—"),
+                    "charger": si_kills.get("Charger", "—"),
+                    "rank_players": summary.get("玩家数", "—"),
+                    "rank_p50": summary.get("中位数", "—"),
+                    "rank_p90": summary.get("P90", "—"),
+                    "rank_p99": summary.get("P99", "—"),
+                    "rank_max": summary.get("最高分", "—"),
                 },
             )
         return 401
 
-    async def get_ranking(self, board: str = "coop", page: int = 1) -> Union[AnneRanking, int]:
-        """排行榜。board 取 coop / versus，page 从 1 开始。"""
-        data = await self._l4_request(
-            ANNERANKINGAPI,
-            params={"type": board, "page": max(1, page)},
-        )
+    async def get_ranking(self, board: str = "coop", page: int = 1, metric: str = "score") -> Union[AnneRanking, int]:
+        history = metric == "history"
+        params = {} if history else {"board": metric, "page": max(1, page)}
+        key = {"score": "type", "quarter": "quarter", "history": "quarter"}.get(metric, "mode")
+        if board:
+            params[key] = board
+        data = await self._l4_request(ANNEHISTORYAPI if history else ANNERANKINGAPI, params=params)
         if isinstance(data, int):
             return data
         if not isinstance(data, bytes):
             return 401
 
         soup = BeautifulSoup(data, "lxml")
-        table = soup.find("table")
+        table = soup.select_one("table.rank-history-table" if history else "table.rank-index-table")
         if table is None:
             return 401
-
+        tabs = soup.select(f'a.sub-tab.active[href*="{key}="]')
+        active = tabs[-1] if tabs else None
+        current = soup.select_one(".page-btn.active")
+        selected = dict(parse_qsl(urlsplit(active["href"]).query)).get(key) if active else None
+        if board and selected != board:
+            return 401
+        if current and current.get_text(strip=True) != str(max(1, page)):
+            return 401
+        if metric in ("quarter", "history") and selected:
+            board = selected
+        headers = [th.get_text(strip=True) for th in table.select("th")]
+        expected = {"score": "积分", "quarter": "季度积分", "history": "季度积分", "ppm": "PPM", "kpm": "KPM"}
+        if len(headers) < 4 or headers[2] != expected[metric]:
+            return -2
         rows: List[AnneRankRow] = []
-        for tr in table.find_all("tr")[1:]:
+        for tr in table.select("tr"):
             tds = tr.find_all("td")
-            if len(tds) < 4:
+            if len(tds) != len(headers):
                 continue
+            extra = tds[-1].get_text(strip=True)
+            if len(headers) == 5:
+                extra = f"{tds[3].get_text(strip=True)} · {extra}"
             link = tds[1].find("a", href=True)
             steamid = ""
             if link:
@@ -559,7 +580,7 @@ class L4D2Api:
                         "rank": tds[0].get_text(strip=True),
                         "name": tds[1].get_text(strip=True),
                         "score": tds[2].get_text(strip=True),
-                        "play_time": tds[3].get_text(strip=True),
+                        "play_time": extra,
                         "steamid": steamid,
                     },
                 )
@@ -571,9 +592,18 @@ class L4D2Api:
             if match:
                 max_page = max(max_page, int(match.group(1)))
 
+        if history:
+            max_page = max(1, (len(rows) + 49) // 50)
+            rows = rows[(page - 1) * 50 : page * 50]
         return cast(
             AnneRanking,
-            {"board": board, "page": max(1, page), "max_page": max_page, "rows": rows},
+            {
+                "columns": " · ".join(headers[3:] + [headers[2]]),
+                "board": board,
+                "page": max(1, page),
+                "max_page": max_page,
+                "rows": rows,
+            },
         )
 
     async def get_mvp(self) -> Union[AnneMvp, int]:

@@ -1,7 +1,5 @@
 # coding:utf-8
 
-import json
-
 from gsuid_core.bot import Bot
 from gsuid_core.logger import logger
 from gsuid_core.models import Event
@@ -14,6 +12,7 @@ from ..utils.l4_api import l4_api
 from ..utils.l4_config import PLATFORMS, l4d2_config
 from ..utils.steam_convert import accounts, is_nickname, to_steam32, to_steam64
 from .anne import get_anne_player_img, get_anne_search_img
+from .anne_stats import StatsReport, statistics
 from .api58 import get_api58_player_img
 from .daidai import get_daidai_player_img
 from .love import query_love
@@ -116,9 +115,12 @@ async def send_server_status_msg(bot: Bot, ev: Event):
 
 @l4_user_info.on_command(("统计"), block=True)
 async def send_statistics_msg(bot: Bot, ev: Event):
+    arg = ev.text.strip()
+    if arg and arg not in ("荣誉", "奖项"):
+        result = await statistics(arg)
+        return await bot.send(await result.render() if isinstance(result, StatsReport) else result)
     awards = await l4_api.get_awards()
     if isinstance(awards, int):
         return await bot.send(get_error(awards))
-    logger.info(f"荣誉数据: {json.dumps(awards[:3], ensure_ascii=False)}...")
     out_msg = await draw_awards_img(awards)
     await bot.send(out_msg)

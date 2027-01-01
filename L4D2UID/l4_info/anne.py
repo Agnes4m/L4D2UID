@@ -1,10 +1,8 @@
 import datetime
-import json
 import re
 from pathlib import Path
 from typing import Union
 
-from gsuid_core.logger import logger
 from gsuid_core.utils.image.convert import convert_img
 from gsuid_core.utils.image.image_tools import draw_pic_with_ring, easy_paste
 from PIL import Image, ImageDraw
@@ -12,20 +10,18 @@ from PIL import Image, ImageDraw
 from ..utils.api.models import AnnePlayer2
 from ..utils.error_reply import get_error
 from ..utils.l4_api import l4_api
-from ..utils.l4_font import l4_font_20, l4_font_22, l4_font_26, l4_font_30, l4_font_36
+from ..utils.l4_font import l4_font_20, l4_font_22, l4_font_26
 from .panel_redesign import (
     MARGIN_X,
     QUARTER_PANEL_CONFIGS,
     QUARTER_STAT_CARD_CONFIGS,
     create_professional_player_stats,
 )
-from .pil_utils import Colors, load_image, prepare_bg
+from .pil_utils import Colors, load_image
+from .poster import HEADER, canvas
+from .poster import label as draw_label
 
 TEXTURED = Path(__file__).parent / "texture2d" / "anne"
-
-
-def _prepare_background_image(target_w: int = 900, target_h: int = 1200) -> Image.Image:
-    return prepare_bg(TEXTURED / "bg", target_w, target_h)
 
 
 def _extract_player_stats(detail: AnnePlayer2) -> dict:
@@ -87,6 +83,9 @@ async def get_anne_search_img(keyword: str) -> str:
     if isinstance(detail, int):
         return get_error(detail)
 
+    if not detail:
+        return get_error(401)
+
     search_len = len(detail)
     search_msg: str = f"搜索结果{search_len}个：\n"
     for i in range(min(search_len, 5)):
@@ -98,24 +97,20 @@ async def get_anne_search_img(keyword: str) -> str:
 
 async def get_anne_player_img(keyword: str, head_img: Image.Image) -> Union[str, bytes]:
     detail = await l4_api.play_info(keyword)
-    now = datetime.datetime.now()
-    quarter_id = f"{now.year}{(now.month - 1) // 3 + 1}"
-    quarter_label = f"{now.year} Q{(now.month - 1) // 3 + 1}"
-    quarter_detail = await l4_api.play_info(keyword, quarter=quarter_id)
-
-    logger.info(f"历史数据: {json.dumps(detail, ensure_ascii=False, default=str)}")
-    if quarter_detail and not isinstance(quarter_detail, int):
-        logger.info(f"赛季数据: {json.dumps(quarter_detail, ensure_ascii=False, default=str)}")
-        qs = quarter_detail["info"].get("quarter_scope", "")
-        if qs:
-            logger.info(f"赛季标识: {qs}")
-            quarter_label = qs
     if isinstance(detail, int):
         return get_error(detail)
-    if detail is None:
+    if not detail:
         return get_error(401)
-    if isinstance(quarter_detail, int):
+
+    now = datetime.datetime.now()
+    quarter = (now.month - 1) // 3 + 1
+    quarter_id = f"{now.year}{quarter}"
+    quarter_detail = await l4_api.play_info(keyword, quarter=quarter_id)
+    quarter_label = ""
+    if isinstance(quarter_detail, int) or not quarter_detail:
         quarter_detail = None
+    else:
+        quarter_label = quarter_detail["info"].get("quarter_scope") or f"{now.year} Q{quarter}"
 
     return await draw_anne_player_img(detail, head_img, quarter_detail, quarter_label)
 
@@ -129,23 +124,9 @@ async def draw_anne_player_img(
     if len(detail) == 0:
         return get_error(1001)
 
-    img = _prepare_background_image(900, 1600)
-    # 必须传 "RGBA"，否则带 alpha 的 fill 会被直接覆盖像素而不是混合
+    img = canvas(1, "玩家战绩", quarter_label or "历史数据", 2000 if quarter_detail else 1350).convert("RGBA")
     draw = ImageDraw.Draw(img, "RGBA")
-
-    for i in range(3):
-        alpha = int(200 * (1 - i / 3))
-        y = i * 40
-        draw.rectangle([(0, y), (900, y + 40)], fill=(10, 14, 23, alpha))
-
-    draw.text(
-        (40, 22),
-        "Anne 电信服 · 玩家数据统计",
-        font=l4_font_30,
-        fill=(255, 255, 255, 235),
-    )
-
-    card_x, card_y = 40, 100
+    card_x, card_y = 40, HEADER + 25
     card_w, card_h = 820, 230
     draw.rounded_rectangle(
         [card_x, card_y, card_x + card_w, card_y + card_h],
@@ -157,7 +138,7 @@ async def draw_anne_player_img(
 
     avatar_resized = head_img.resize((120, 120))
     avatar_ring = await draw_pic_with_ring(avatar_resized, 120)
-    easy_paste(img, avatar_ring, (90, card_y + 25), direction="cc")
+    easy_paste(img, avatar_ring, (110, card_y + 90), direction="cc")
 
     info = detail["info"]
     name = info.get("name", "Unknown")
@@ -170,9 +151,9 @@ async def draw_anne_player_img(
     quarter_rank = info.get("quarter_rank", "")
     quarter_rank_total = info.get("quarter_rank_total", "")
 
-    draw.text((170, card_y + 20), name, font=l4_font_36, fill=Colors.TEXT_DARK + (240,))
+    draw_label(draw, (185, card_y + 36), name, 32, "white", 495)
     draw.text(
-        (170, card_y + 60),
+        (185, card_y + 60),
         steamid,
         font=l4_font_22,
         fill=Colors.TEXT_LIGHT_GRAY + (200,),
@@ -183,14 +164,14 @@ async def draw_anne_player_img(
     badge_box = draw.textbbox((0, 0), badge_text, font=l4_font_22)
     badge_w = badge_box[2] - badge_box[0] + 24
     draw.rounded_rectangle(
-        [170, badge_y, 170 + badge_w, badge_y + 36],
+        [185, badge_y, 185 + badge_w, badge_y + 36],
         radius=18,
-        fill=(23, 42, 58, 255),
+        fill=(184, 45, 25, 255),
         outline=Colors.ACCENT_CYAN + (100,),
         width=1,
     )
     draw.text(
-        (170 + 12, badge_y + 18),
+        (185 + 12, badge_y + 18),
         badge_text,
         font=l4_font_22,
         fill=(255, 255, 255, 240),
@@ -199,7 +180,7 @@ async def draw_anne_player_img(
 
     meta_y = badge_y + 50
     draw.text(
-        (170, meta_y + 4),
+        (185, meta_y + 4),
         f"游玩 {playtime}",
         font=l4_font_22,
         fill=Colors.TEXT_LIGHT_GRAY + (200,),
@@ -219,7 +200,7 @@ async def draw_anne_player_img(
         rank_parts.append(f"季度排名: {quarter_rank}/{quarter_rank_total}")
     if rank_parts:
         draw.text(
-            (170, meta_y + 48),
+            (185, meta_y + 48),
             "  |  ".join(rank_parts),
             font=l4_font_20,
             fill=Colors.ACCENT_YELLOW + (220,),
@@ -231,16 +212,16 @@ async def draw_anne_player_img(
 
     img_w = img.size[0]
 
-    label = f"赛季 {quarter_label}"
+    label = quarter_label if quarter_detail else "历史总数据（暂无赛季数据）"
     lbox = draw.textbbox((0, 0), label, font=l4_font_26)
     lw = lbox[2] - lbox[0]
     lh = lbox[3] - lbox[1]
     cx = (img_w - lw - 40) // 2
-    season_box_y = 325
+    season_box_y = card_y + card_h + 20
     draw.rounded_rectangle(
         [cx, season_box_y, cx + lw + 40, season_box_y + lh + 20],
         radius=10,
-        fill=(23, 42, 58, 255),
+        fill=(184, 45, 25, 255),
         outline=Colors.ACCENT_CYAN + (180,),
         width=1,
     )
@@ -274,7 +255,7 @@ async def draw_anne_player_img(
         draw.rounded_rectangle(
             [hcx, hist_box_y, hcx + hw + 40, hist_box_y + hh + 20],
             radius=10,
-            fill=(23, 42, 58, 255),
+            fill=(184, 45, 25, 255),
             outline=Colors.ACCENT_CYAN + (180,),
             width=1,
         )
