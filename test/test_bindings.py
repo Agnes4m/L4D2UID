@@ -241,29 +241,59 @@ class BindingTests(unittest.IsolatedAsyncioTestCase):
         self.ev.user_pm = 2
         self.assertNotIn("#", await admin.manage(self.ev, "登录"))
         self.ev.user_pm = 1
-        token = (await admin.manage(self.ev, "登录")).split("#")[-1]
-        transport = httpx.ASGITransport(app=admin.site.fastapi)
+        with patch.dict("os.environ", {"L4D2PLAY_CONSOLE_URL": "https://test/genshinuid"}):
+            link, token = (await admin.manage(self.ev, "登录")).splitlines()[-1].split("#")
+        expected = "/genshinuid/l4d2play" if admin.LEGACY_ADMIN else "/plugin-pages/l4d2uid/login/"
+        self.assertEqual(link, "https://test" + expected)
+        self.assertTrue(token)
+        if admin.LEGACY_ADMIN:
+            app, path = admin.site.fastapi, admin.PATH
+        else:
+            from gsuid_core.webconsole.app_app import app
+            from gsuid_core.webconsole.plugin_page import get_plugin_page
+            from gsuid_core.webconsole.web_api import session_store
+
+            self.assertIsNotNone(get_plugin_page("l4d2uid", "login"))
+            path = admin.API
+
+        transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="https://test") as client:
-            path = admin.PATH
-            self.assertEqual((await client.get(path)).status_code, 403)
-            with (
-                patch.object(admin, "root", AsyncMock()),
-                patch.object(admin.love, "login", AsyncMock(return_value="ok")),
-            ):
+            if admin.LEGACY_ADMIN:
+                self.assertEqual((await client.get(path)).status_code, 403)
+                self.enterContext(patch.object(admin, "root", AsyncMock()))
                 self.assertIn("启动登录", (await client.get(path)).text)
-                self.assertEqual((await client.post(path + "/start")).status_code, 403)
-                headers = {"X-L4-Admin": "1", "Sec-Fetch-Site": "same-origin", "X-L4-Ticket": token}
+            else:
+                self.assertEqual((await client.post(path + "/ticket")).status_code, 401)
+                verify = self.enterContext(
+                    patch.object(session_store, "verify", return_value={"user": {"role": "user"}})
+                )
+                client.headers["Authorization"] = "Bearer unit-test"
+                headers = {"X-L4-Admin": "1", "Sec-Fetch-Site": "same-origin"}
+                self.assertEqual((await client.post(path + "/ticket", headers=headers)).status_code, 403)
+                verify.return_value = {"user": {"role": "admin"}}
+                self.assertEqual((await client.post(path + "/progress", headers=headers)).status_code, 200)
+                headers["Sec-Fetch-Site"] = "cross-site"
+                self.assertEqual((await client.post(path + "/ticket", headers=headers)).status_code, 403)
+            self.enterContext(patch.object(admin.love, "login", AsyncMock(return_value="ok")))
+            self.assertEqual((await client.post(path + "/start")).status_code, 403)
+            headers = {"X-L4-Admin": "1", "Sec-Fetch-Site": "same-origin", "X-L4-Ticket": token}
 
-                async def start():
-                    return (await client.post(path + "/start", headers=headers)).status_code
+            async def start():
+                return (await client.post(path + "/start", headers=headers)).status_code
 
-                self.assertEqual(await start(), 200)
-                await admin._task
+            self.assertEqual(await start(), 200)
+            await admin._task
+            self.assertEqual(await start(), 403)
+            headers["X-L4-Ticket"] = admin.issue()
+            with patch.object(admin, "monotonic", return_value=admin._until + 1):
                 self.assertEqual(await start(), 403)
-                headers["X-L4-Ticket"] = admin.issue()
-                with patch.object(admin, "monotonic", return_value=admin._until + 1):
-                    self.assertEqual(await start(), 403)
-                admin.love.login.assert_awaited_once()
+            headers["X-L4-Ticket"] = (await client.post(path + "/ticket", headers=headers)).json()["ticket"]
+            with patch.object(admin.love, "logout", AsyncMock(return_value="已退出")):
+                self.assertEqual((await client.post(path + "/logout", headers=headers)).status_code, 200)
+                progress = (await client.post(path + "/progress", headers=headers)).json()
+                self.assertEqual(progress, {"message": "已退出", "running": False})
+                self.assertEqual(await start(), 403)
+            admin.love.login.assert_awaited_once()
 
     async def test_anne_snapshot(self):
         import asyncio

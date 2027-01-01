@@ -6,15 +6,23 @@ from pathlib import Path
 from time import monotonic
 from urllib.parse import urlsplit
 
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from gsuid_core.config import core_config
 from gsuid_core.server import on_core_shutdown
-from gsuid_core.webconsole.mount_app import GsAdminPage, Page, PageSchema, site
+from gsuid_core.webconsole import mount_app
+from gsuid_core.webconsole.mount_app import PageSchema, site
 
 from . import love
 
-PATH = "/l4d2play"
+LEGACY_ADMIN = (
+    hasattr(mount_app, "GsAdminPage")
+    and hasattr(mount_app, "Page")
+    and hasattr(site, "fastapi")
+    and hasattr(site, "auth")
+)
+PATH = "/l4d2play" if LEGACY_ADMIN else "/plugin-pages/l4d2uid/login/"
+API = "/api/l4d2uid/l4d2play"
 _ticket = ""
 _until = 0.0
 _task: asyncio.Task | None = None
@@ -52,18 +60,18 @@ def consume(value):
 
 
 async def manage(ev, action):
-    global _ticket
     if ev.user_type != "direct" or ev.user_pm not in (0, 1):
         return "仅限机器人主人或超级管理员私聊使用"
     if action == "登录":
-        base = address("L4D2PLAY_CONSOLE_URL", f"http://127.0.0.1:{core_config.get_config('PORT')}/genshinuid")
-        if not base:
+        origin = f"http://127.0.0.1:{core_config.get_config('PORT')}"
+        base = address("L4D2PLAY_CONSOLE_URL", origin + ("/genshinuid" if LEGACY_ADMIN else ""))
+        if not base or urlsplit(base).query or urlsplit(base).fragment:
             return "请检查 L4D2PLAY_CONSOLE_URL 配置"
-        return f"请先用 root 登录 WebConsole，再打开五分钟内有效的一次性链接，勿转发。\n{base}{PATH}#{issue()}"
+        if not LEGACY_ADMIN:
+            base = base.removesuffix("/genshinuid").removesuffix("/app")
+        return f"请先以管理员身份登录 WebConsole，再打开五分钟内有效的一次性链接，勿转发。\n{base}{PATH}#{issue()}"
     if action == "退出":
-        _ticket = ""
-        await stop_login()
-        return await love.logout()
+        return await logout()
     return await love.query_love("", "状态")
 
 
@@ -84,17 +92,27 @@ async def stop_login():
         await asyncio.gather(_task, return_exceptions=True)
 
 
+async def logout():
+    global _ticket, _state
+    _ticket = ""
+    await stop_login()
+    _state = await love.logout()
+    return _state
+
+
 async def root(request):
     if not await site.auth.requires(roles="root", response=False)(request):
         raise HTTPException(403, "请先使用 root 登录 WebConsole")
 
 
-@site.fastapi.post(PATH + "/{action}", include_in_schema=False)
 async def control(request: Request, action: str):
-    global _task, _state, _ticket
-    await root(request)
+    global _task, _state
+    if LEGACY_ADMIN:
+        await root(request)
     if request.headers.get("x-l4-admin") != "1" or request.headers.get("sec-fetch-site") != "same-origin":
         raise HTTPException(403)
+    if action == "settings":
+        return {"desktop": address("L4D2PLAY_DESKTOP_URL")}
     if action == "ticket":
         return {"ticket": issue()}
     if action == "progress":
@@ -102,9 +120,7 @@ async def control(request: Request, action: str):
     if action == "status":
         return {"message": await love.query_love("", "状态")}
     if action == "logout":
-        _ticket = ""
-        await stop_login()
-        return {"message": await love.logout()}
+        return {"message": await logout()}
     if action != "start":
         raise HTTPException(404)
     if love._lock.locked() or (_task and not _task.done()):
@@ -115,7 +131,6 @@ async def control(request: Request, action: str):
     return {"message": _state, "running": True}
 
 
-@site.fastapi.get(PATH, include_in_schema=False)
 async def console(request: Request):
     await root(request)
     desktop = address("L4D2PLAY_DESKTOP_URL")
@@ -141,18 +156,43 @@ async def console(request: Request):
     )
 
 
-@site.register_admin
-class LoveAdmin(GsAdminPage):
-    page_schema = PageSchema(label="药抗登录管理", icon="fa fa-gamepad", url="/loveAdmin")
+if LEGACY_ADMIN:
+    from gsuid_core.webconsole.mount_app import GsAdminPage, Page
 
-    async def get_page(self, request: Request):
-        return Page(
-            body=[
-                {
-                    "type": "link",
-                    "href": f"{site.settings.site_path}{PATH}",
-                    "body": "打开 L4D2PLAY 登录管理",
-                    "blank": True,
-                }
-            ]
-        )
+    site.fastapi.post(PATH + "/{action}", include_in_schema=False)(control)
+    site.fastapi.get(PATH, include_in_schema=False)(console)
+
+    @site.register_admin
+    class LoveAdmin(GsAdminPage):
+        page_schema = PageSchema(label="药抗登录管理", icon="fa fa-gamepad", url="/loveAdmin")
+
+        async def get_page(self, request: Request):
+            return Page(
+                body=[
+                    {
+                        "type": "link",
+                        "href": f"{site.settings.site_path}{PATH}",
+                        "body": "打开 L4D2PLAY 登录管理",
+                        "blank": True,
+                    }
+                ]
+            )
+
+else:
+    from gsuid_core.webconsole.app_app import app
+    from gsuid_core.webconsole.plugin_page import register_plugin_page
+    from gsuid_core.webconsole.web_api import require_admin_header
+
+    register_plugin_page(
+        plugin="L4D2UID",
+        page_id="login",
+        title="药抗登录管理",
+        description="管理 L4D2PLAY 专用浏览器的登录会话",
+        static_dir=Path(__file__).with_name("web"),
+        title_i18n={"en-US": "L4D2PLAY login", "ja-JP": "L4D2PLAY ログイン"},
+    )
+    app.post(
+        API + "/{action}",
+        dependencies=[Depends(require_admin_header)],
+        include_in_schema=False,
+    )(control)

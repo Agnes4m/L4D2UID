@@ -1,0 +1,13 @@
+{
+  "title": "L4D2PLAY login",
+  "help": "Sign in on the bot desktop within five minutes. Never send credentials to the bot.",
+  "start": "Start login",
+  "status": "Check status",
+  "logout": "Clear session",
+  "desktop": "Remote desktop",
+  "hub": "Open console",
+  "confirm": "Clear the local browser session?",
+  "login": "Sign in as a console administrator, then refresh.",
+  "working": "Working…",
+  "failed": "Request failed"
+}
