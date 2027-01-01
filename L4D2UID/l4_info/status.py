@@ -1,6 +1,6 @@
 import re
 from asyncio import to_thread
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Dict, List, Tuple, Union
 
 from PIL import ImageDraw
@@ -95,30 +95,125 @@ def _render_cloud(players: list[AnneOnlinePlayer]) -> str | bytes:
 
 
 async def draw_server_status_img(
-    status: AnneStatus,
-    players: List[AnneOnlinePlayer],
+    status: AnneStatus, players: List[AnneOnlinePlayer], arg: str = ""
 ) -> Union[str, bytes]:
-    return await to_thread(_render_server_status, status, players)
+    return await to_thread(_render_server_status, status, players, arg.strip())
 
 
-def _render_server_status(
-    status: AnneStatus,
-    players: List[AnneOnlinePlayer],
-) -> Union[str, bytes]:
-    # ── 按房间分组 ──
-    rooms: Dict[Tuple[str, str], List[AnneOnlinePlayer]] = defaultdict(list)
+def _room_number(name):
+    match = re.search(r"#\s*(\d+)", name)
+    return int(match[1]) if match else 0
+
+
+def _room_mode(name, mode):
+    tags = re.findall(r"\[([^]]+)\]", name)
+    return next((t for t in tags if t != "缺人"), mode or "未分类")
+
+
+def _overview(status, rooms):
+    active = [(name, mode, len(group)) for (name, mode), group in rooms.items() if name != "连接中..."]
+    recruiting = sorted((r for r in active if "缺人" in r[0]), key=lambda r: _room_number(r[0]))
+    counts = Counter(_room_mode(name, mode) for name, mode, _ in active)
+    modes = counts.most_common(5)
+    if len(counts) > 5:
+        modes.append(("其他玩法", len(active) - sum(n for _, n in modes)))
+    listed = recruiting or sorted(active, key=lambda r: _room_number(r[0]))
+    shown = listed[:8]
+    grid_height = 231 * ((len(shown) + 1) // 2) if shown else 54
+    height = HEADER + 420 + 47 * len(modes) + grid_height
+    img = canvas(2, "服务器状态", "电信 Anne   /   在线概览", height)
+    d = ImageDraw.Draw(img)
+    for i, (text, value, color) in enumerate(
+        [
+            ("官网在线", status["online_now"], MINT),
+            ("活跃房间", len(active), PAPER),
+            ("标记缺人", len(recruiting), "#ff8058"),
+        ]
+    ):
+        x = 33 + i * 282
+        d.rounded_rectangle((x, HEADER + 18, x + 269, HEADER + 136), 10, "#292427")
+        label(d, (x + 135, HEADER + 56), value, 46, color, 240, "mm", True)
+        label(d, (x + 135, HEADER + 109), text, 22, "white", 240, "mm")
+    y = HEADER + 156
+    slash(d, 22, y, 855, 51, RED)
+    label(d, (52, y + 24), "缺人房间" if recruiting else "活跃房间", 27, PAPER, 265, bold=True)
+    label(
+        d,
+        (842, y + 24),
+        f"{len(shown)} / {len(listed)} 间   ·   玩家昵称  /  累计游玩时间",
+        20,
+        "white",
+        510,
+        "rm",
+    )
+    y += 60
+    if not shown:
+        label(d, (44, y + 23), "暂无在线玩家记录", 23, PAPER, 790)
+    for index, (name, mode, n) in enumerate(shown):
+        x = 32 + index % 2 * 424
+        top = y + index // 2 * 231
+        d.rounded_rectangle((x, top, x + 412, top + 218), 10, "#282426", outline="#5c4640")
+        num = _room_number(name)
+        play = _room_mode(name, mode)
+        tags = re.findall(r"\[([^]]+)\]", name)
+        rules = "  ".join(t for t in tags if t not in ("缺人", play)) or mode
+        label(d, (x + 13, top + 23), f"#{num}" if num else name, 24, MINT, 76)
+        label(d, (x + 92, top + 23), play, 23, "white", 216)
+        label(d, (x + 397, top + 23), f"{n} 人", 21, MINT, 76, "rm")
+        label(d, (x + 15, top + 55), rules, 18, PAPER, 380)
+        d.line((x + 13, top + 74, x + 399, top + 74), "#65524d")
+        members = rooms[name, mode]
+        for i in range(4):
+            cy = top + 94 + 34 * i
+            label(d, (x + 15, cy), f"{i + 1}", 18, PAPER if i < n else "#827776", 24)
+            if i >= n:
+                label(d, (x + 50, cy), "—", 18, "#827776", 40)
+                continue
+            player = members[i]
+            label(d, (x + 50, cy), plain_text(player["name"]) or "匿名玩家", 21, "white", 212)
+            label(d, (x + 397, cy), player["playtime"] or "—", 19, MINT, 127, "rm")
+    y += grid_height
+    y += 16
+    slash(d, 22, y, 855, 51, RED)
+    label(d, (52, y + 24), "玩法分布", 27, PAPER, 280, bold=True)
+    label(d, (842, y + 24), "按活跃房间数统计", 20, "white", 392, "rm")
+    y += 61
+    for mode, n in modes:
+        label(d, (45, y + 23), mode, 22, PAPER, 271)
+        d.rounded_rectangle((325, y + 16, 723, y + 30), 7, "#433a37")
+        d.rounded_rectangle((325, y + 16, 325 + 398 * n / modes[0][1], y + 30), 6, MINT)
+        label(d, (850, y + 22), f"{n} 间", 22, "white", 105, "rm")
+        y += 47
+    if not modes:
+        label(d, (45, y + 20), "暂无活跃房间", 22, PAPER, 765)
+        y += 43
+    example = next((_room_number(r[0]) for r in recruiting + active if _room_number(r[0])), 1)
+    return finish(img, y + 16, f"查单房  l4状态 {example}     /     缺人  l4状态 缺人    /    全部  l4状态 详情")
+
+
+def _render_server_status(status, players, arg=""):
+    rooms = defaultdict(list)
     for p in players:
-        key = _extract_room_key(p)
-        rooms[key].append(p)
-
-    height = HEADER + 377 + 48 * len(rooms) + 30 * len(players)
-    img = canvas(2, "服务器状态", f"{len(rooms)} 个房间   /   {len(players)} 条在线记录", height)
+        rooms[_extract_room_key(p)].append(p)
+    if not arg:
+        return _overview(status, rooms)
+    if arg == "缺人":
+        rooms = {k: v for k, v in rooms.items() if "缺人" in k[0]}
+    elif re.fullmatch(r"#?[1-9]\d{0,6}", arg):
+        rooms = {k: v for k, v in rooms.items() if _room_number(k[0]) == int(arg.lstrip("#"))}
+    elif arg not in ("详情", "全部"):
+        return "用法：l4状态、l4状态 缺人、l4状态 房间号、l4状态 详情"
+    if not rooms and arg not in ("详情", "全部"):
+        return "当前没有标记缺人的房间" if arg == "缺人" else "在线列表未找到该房间"
+    count = sum(map(len, rooms.values()))
+    height = HEADER + 377 + 48 * len(rooms) + 30 * count
+    img = canvas(2, "服务器状态", f"{len(rooms)} 个房间   /   {count} 条在线记录", height)
     draw = ImageDraw.Draw(img, "RGBA")
     w = img.width
     card_w, card_h, hgap, vgap = 210, 95, 50, 25
     cards_total = 3 * card_w + 2 * hgap
     cards_x = (w - cards_total) // 2
-    for i, (caption, key, color) in enumerate(STAT_CARDS):
+    for i, (caption, key, color) in enumerate(STAT_CARDS if arg in ("详情", "全部") else []):
         x = cards_x + (i % 3) * (card_w + hgap)
         y = HEADER + 20 + (i // 3) * (card_h + vgap)
         draw_dark_stat_card(draw, (x, y), (card_w, card_h), caption, str(status[key]), color)
@@ -128,12 +223,13 @@ def _render_server_status(
         rooms.items(),
         key=lambda item: (
             1 if item[0][0] == "连接中..." else 0,
+            _room_number(item[0][0]),
             item[0][0].lower(),
         ),
     )
 
-    y = HEADER + 265
-    for x, text in [(43, "排名"), (125, "在线玩家"), (548, "游戏时间"), (766, "积分")]:
+    y = HEADER + (265 if arg in ("详情", "全部") else 38)
+    for x, text in [(43, "序号"), (125, "在线玩家"), (548, "游戏时间"), (766, "积分")]:
         label(draw, (x, y), text, 20, PAPER, 220)
     y += 25
     for (server, mode), members in sorted_rooms:
@@ -144,7 +240,7 @@ def _render_server_status(
         for i, player in enumerate(members):
             if i % 2 == 0:
                 draw.rectangle((31, y, 869, y + 29), fill="#262323")
-            label(draw, (44, y + 14), player["rank"], 17, PAPER, 74)
+            label(draw, (44, y + 14), str(i + 1), 17, PAPER, 74)
             label(draw, (125, y + 14), plain_text(player["name"]) or "匿名玩家", 18, "white", 400)
             label(draw, (548, y + 14), player["playtime"], 17, PAPER, 185)
             label(draw, (846, y + 14), player["score"], 18, MINT, 106, "rm")

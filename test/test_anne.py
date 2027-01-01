@@ -117,3 +117,19 @@ class AnneTests(unittest.IsolatedAsyncioTestCase):
             second.load()
             self.assertEqual(second.width, size[0])
             self.assertGreater(second.height, size[1] + 100)
+
+    async def test_status_filters(self):
+        from io import BytesIO
+
+        from gsuid_core.plugins.L4D2UID.L4D2UID.l4_info.status import draw_server_status_img
+        from PIL import Image
+
+        stats = {"online_now": "1"}
+        player = dict(rank="1", name="测试", mode="战役", score="100", playtime="1小时", server="Anne云服#10[战役]")
+        self.assertEqual(await draw_server_status_img(stats, [player], "缺人"), "当前没有标记缺人的房间")
+        self.assertIn("未找到", await draw_server_status_img(stats, [player], "1"))
+        marked = [dict(player, server="Anne云服#10[战役][缺人]")] * 4
+        for data, arg in [([], ""), (marked, "缺人"), (marked, "#10")]:
+            with Image.open(BytesIO(await draw_server_status_img(stats, data, arg))) as img:
+                img.load()
+                self.assertGreater(img.height, 300)

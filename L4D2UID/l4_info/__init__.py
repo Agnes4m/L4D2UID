@@ -109,7 +109,7 @@ async def send_server_status_msg(bot: Bot, ev: Event):
         return await bot.send(get_error(status))
     if isinstance(players, int):
         return await bot.send(get_error(players))
-    out_msg = await draw_server_status_img(status, players)
+    out_msg = await draw_server_status_img(status, players, ev.text)
     await bot.send(out_msg)
 
 
